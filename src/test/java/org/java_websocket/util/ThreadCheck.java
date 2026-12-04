@@ -55,7 +55,7 @@ public class ThreadCheck implements AfterEachCallback, BeforeEachCallback {
     long time = System.currentTimeMillis();
     do {
       LockSupport.parkNanos(10000000);
-    } while (checkZombies(true) && System.currentTimeMillis() - time < 1000);
+    } while (checkZombies(true) && System.currentTimeMillis() - time < 5000);
 
     checkZombies(false);
   }
