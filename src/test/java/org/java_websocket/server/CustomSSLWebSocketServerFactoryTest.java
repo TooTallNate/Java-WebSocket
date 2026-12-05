@@ -1,8 +1,5 @@
 package org.java_websocket.server;
 
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.fail;
-
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -19,7 +16,10 @@ import org.java_websocket.WebSocketImpl;
 import org.java_websocket.drafts.Draft;
 import org.java_websocket.drafts.Draft_6455;
 import org.java_websocket.handshake.Handshakedata;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.fail;
 
 public class CustomSSLWebSocketServerFactoryTest {
 
@@ -82,10 +82,10 @@ public class CustomSSLWebSocketServerFactoryTest {
     CustomWebSocketAdapter webSocketAdapter = new CustomWebSocketAdapter();
     WebSocketImpl webSocketImpl = webSocketServerFactory
         .createWebSocket(webSocketAdapter, new Draft_6455());
-    assertNotNull("webSocketImpl != null", webSocketImpl);
+    assertNotNull(webSocketImpl, "webSocketImpl != null");
     webSocketImpl = webSocketServerFactory
         .createWebSocket(webSocketAdapter, Collections.<Draft>singletonList(new Draft_6455()));
-    assertNotNull("webSocketImpl != null", webSocketImpl);
+    assertNotNull(webSocketImpl, "webSocketImpl != null");
   }
 
   @Test
@@ -101,7 +101,7 @@ public class CustomSSLWebSocketServerFactoryTest {
     channel.close();
     webSocketServerFactory = new CustomSSLWebSocketServerFactory(SSLContext.getDefault(),
         new String[]{"TLSv1.2"},
-        new String[]{"TLS_RSA_WITH_AES_128_CBC_SHA", "TLS_RSA_WITH_AES_256_CBC_SHA"});
+        new String[]{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"});
     channel = SocketChannel.open();
     try {
       ByteChannel result = webSocketServerFactory.wrapChannel(channel, null);

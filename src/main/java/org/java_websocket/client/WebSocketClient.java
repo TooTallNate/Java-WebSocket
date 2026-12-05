@@ -328,6 +328,21 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
   }
 
   /**
+   * Same as <code>reconnect</code> but blocks with a timeout until the websocket connected or failed
+   * to do so.<br>
+   *
+   * @param timeout  The connect timeout
+   * @param timeUnit The timeout time unit
+   * @return Returns whether it succeeded or not.
+   * @throws InterruptedException Thrown when the threads get interrupted
+   * @since 1.6.1
+   */
+  public boolean reconnectBlocking(long timeout, TimeUnit timeUnit) throws InterruptedException {
+    reset();
+    return connectBlocking(timeout, timeUnit);
+  }
+
+  /**
    * Reset everything relevant to allow a reconnect
    *
    * @since 1.3.8
@@ -558,6 +573,13 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
       // this catch case covers internal errors only and indicates a bug in this websocket implementation
       onError(e);
       engine.closeConnection(CloseFrame.ABNORMAL_CLOSE, e.getMessage());
+    } catch (VirtualMachineError | ThreadDeath | LinkageError e) {
+      // Fatal Errors rethrown by WebSocketImpl#decodeFrames must surface via onError and
+      // close the connection instead of silently terminating the connect/read thread.
+      // See https://github.com/TooTallNate/Java-WebSocket/issues/1460
+      onError(new Exception(e));
+      engine.closeConnection(CloseFrame.UNEXPECTED_CONDITION,
+          "Got error " + e.getClass().getName());
     }
   }
 

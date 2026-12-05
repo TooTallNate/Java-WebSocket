@@ -163,6 +163,13 @@ public class Draft_6455 extends Draft {
   private final SecureRandom reuseableRandom = new SecureRandom();
 
   /**
+   * Default maximum payload size for a single frame when not explicitly configured (16 MiB).
+   *
+   * @since 1.6.1
+   */
+  public static final int DEFAULT_MAX_FRAME_SIZE = 16 * 1024 * 1024;
+
+  /**
    * Attribute for the maximum allowed size of a frame
    *
    * @since 1.4.0
@@ -207,7 +214,7 @@ public class Draft_6455 extends Draft {
    * @since 1.3.7
    */
   public Draft_6455(List<IExtension> inputExtensions, List<IProtocol> inputProtocols) {
-    this(inputExtensions, inputProtocols, Integer.MAX_VALUE);
+    this(inputExtensions, inputProtocols, DEFAULT_MAX_FRAME_SIZE);
   }
 
   /**
@@ -379,6 +386,15 @@ public class Draft_6455 extends Draft {
    */
   public int getMaxFrameSize() {
     return maxFrameSize;
+  }
+
+  @Override
+  public int checkAlloc(int bytecount) throws InvalidDataException {
+    int allowed = super.checkAlloc(bytecount);
+    if (allowed > maxFrameSize) {
+      throw new LimitExceededException("Payload limit reached.", maxFrameSize);
+    }
+    return allowed;
   }
 
   /**
@@ -562,8 +578,8 @@ public class Draft_6455 extends Draft {
         payload.put((byte) (buffer.get(/*payloadstart + i*/) ^ maskskey[i % 4]));
       }
     } else {
-      payload.put(buffer.array(), buffer.position(), payload.limit());
-      buffer.position(buffer.position() + payload.limit());
+      buffer.get(payload.array(), 0, payloadlength);
+      payload.position(payloadlength);
     }
 
     FramedataImpl1 frame = FramedataImpl1.get(optcode);
@@ -735,12 +751,11 @@ public class Draft_6455 extends Draft {
 
           if (expectedNextByteCount > availableNextByteCount) {
             // did not receive enough bytes to complete the frame
-            incompleteframe.put(buffer.array(), buffer.position(), availableNextByteCount);
-            buffer.position(buffer.position() + availableNextByteCount);
+            incompleteframe.put(buffer);
             return Collections.emptyList();
           }
-          incompleteframe.put(buffer.array(), buffer.position(), expectedNextByteCount);
-          buffer.position(buffer.position() + expectedNextByteCount);
+          buffer.get(incompleteframe.array(), incompleteframe.position(), expectedNextByteCount);
+          incompleteframe.position(incompleteframe.position() + expectedNextByteCount);
           cur = translateSingleFrame((ByteBuffer) incompleteframe.duplicate().position(0));
           frames.add(cur);
           incompleteframe = null;
@@ -1192,7 +1207,7 @@ public class Draft_6455 extends Draft {
     return totalSize;
   }
 
-  private class TranslatedPayloadMetaData {
+  private static class TranslatedPayloadMetaData {
 
     private int payloadLength;
     private int realPackageSize;

@@ -81,7 +81,7 @@ public class SSLServerCustomWebsocketFactoryExample {
     // Different example just using specific ciphers and protocols
         /*
         String[] enabledProtocols = {"TLSv1.2"};
-		String[] enabledCipherSuites = {"TLS_RSA_WITH_AES_128_CBC_SHA", "TLS_RSA_WITH_AES_256_CBC_SHA"};
+		String[] enabledCipherSuites = {"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"};
         CustomSSLWebSocketServerFactory factory = new CustomSSLWebSocketServerFactory(sslContext, enabledProtocols,enabledCipherSuites);
         */
     chatserver.setWebSocketFactory(factory);

@@ -181,6 +181,30 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     this(address, decodercount, drafts, new HashSet<WebSocket>());
   }
 
+  // Small internal helper function to get around limitations of Java constructors.
+  private static InetSocketAddress checkAddressOfExistingChannel(ServerSocketChannel existingChannel) {
+    assert existingChannel.isOpen();
+    SocketAddress addr;
+    try {
+      addr = existingChannel.getLocalAddress();
+    } catch (IOException e) {
+      throw new IllegalArgumentException("Could not get address of channel passed to WebSocketServer, make sure it is bound", e);
+    }
+    if (addr == null) {
+      throw new IllegalArgumentException("Could not get address of channel passed to WebSocketServer, make sure it is bound");
+    }
+    return (InetSocketAddress)addr;
+  }
+
+  /**
+   * @param existingChannel An already open and bound server socket channel, which this server will use.
+   * For example, it can be System.inheritedChannel() to implement socket activation.
+   */
+  public WebSocketServer(ServerSocketChannel existingChannel) {
+    this(checkAddressOfExistingChannel(existingChannel));
+    this.server = existingChannel;
+  }
+
   /**
    * Creates a WebSocketServer that will attempt to bind/listen on the given <var>address</var>, and
    * comply with <code>Draft</code> version <var>draft</var>.
@@ -575,7 +599,10 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
   private boolean doSetupSelectorAndServerThread() {
     selectorthread.setName("WebSocketSelector-" + selectorthread.getId());
     try {
-      server = ServerSocketChannel.open();
+      if (server == null) {
+        server = ServerSocketChannel.open();
+        // If 'server' is not null, that means WebSocketServer was created from existing channel.
+      }
       server.configureBlocking(false);
       ServerSocket socket = server.socket();
       int receiveBufferSize = getReceiveBufferSize();
@@ -583,14 +610,27 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
         socket.setReceiveBufferSize(receiveBufferSize);
       }
       socket.setReuseAddress(isReuseAddr());
-      socket.bind(address, getMaxPendingConnections());
+      // Socket may be already bound, if an existing channel was passed to constructor.
+      // In this case we cannot modify backlog size from pure Java code, so leave it as is.
+      if (!socket.isBound()) {
+        socket.bind(address, getMaxPendingConnections());
+      }
       selector = Selector.open();
       server.register(selector, server.validOps());
       startConnectionLostTimer();
       for (WebSocketWorker ex : decoders) {
         ex.start();
       }
-      onStart();
+      try {
+        onStart();
+      } catch (Exception e) {
+        log.error("Exception in onStart", e);
+        try {
+          onError(null, e);
+        } catch (Exception ex2) {
+          log.error("Exception in onError while handling onStart", ex2);
+        }
+      }
     } catch (IOException ex) {
       handleFatal(null, ex);
       return false;
@@ -704,7 +744,11 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
 
   private void handleFatal(WebSocket conn, Exception e) {
     log.error("Shutdown due to fatal error", e);
-    onError(conn, e);
+    try {
+      onError(conn, e);
+    } catch (Exception ex2) {
+      log.error("Exception in onError while handling fatal error", ex2);
+    }
 
     String causeMessage = e.getCause() != null ? " caused by " + e.getCause().getClass().getName() : "";
     String errorMessage = "Got error on server side: " + e.getClass().getName() + causeMessage;
@@ -713,7 +757,11 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     } catch (InterruptedException e1) {
       Thread.currentThread().interrupt();
       log.error("Interrupt during stop", e);
-      onError(null, e1);
+      try {
+        onError(null, e1);
+      } catch (Exception ex2) {
+        log.error("Exception in onError while handling interrupt during stop", ex2);
+      }
     }
 
     //Shutting down WebSocketWorkers, see #222
@@ -741,7 +789,16 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
   @Override
   public final void onWebsocketOpen(WebSocket conn, Handshakedata handshake) {
     if (addConnection(conn)) {
-      onOpen(conn, (ClientHandshake) handshake);
+      try {
+        onOpen(conn, (ClientHandshake) handshake);
+      } catch (Exception e) {
+        log.error("Exception in onOpen", e);
+        try {
+          onError(conn, e);
+        } catch (Exception ex2) {
+          log.error("Exception in onError while handling onOpen", ex2);
+        }
+      }
     }
   }
 
@@ -750,7 +807,16 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     selector.wakeup();
     try {
       if (removeConnection(conn)) {
-        onClose(conn, code, reason, remote);
+        try {
+          onClose(conn, code, reason, remote);
+        } catch (Exception e) {
+          log.error("Exception in onClose", e);
+          try {
+            onError(conn, e);
+          } catch (Exception ex2) {
+            log.error("Exception in onError while handling onClose", ex2);
+          }
+        }
       }
     } finally {
       try {
@@ -810,7 +876,11 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
 
   @Override
   public final void onWebsocketError(WebSocket conn, Exception ex) {
-    onError(conn, ex);
+    try {
+      onError(conn, ex);
+    } catch (Exception ex2) {
+      log.error("Exception in onError", ex2);
+    }
   }
 
   @Override
