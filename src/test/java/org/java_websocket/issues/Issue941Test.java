@@ -30,6 +30,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.java_websocket.WebSocket;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.framing.Framedata;
@@ -39,16 +40,20 @@ import org.java_websocket.handshake.ServerHandshake;
 import org.java_websocket.server.WebSocketServer;
 import org.java_websocket.util.SocketUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class Issue941Test {
 
   private CountDownLatch pingLatch = new CountDownLatch(1);
   private CountDownLatch pongLatch = new CountDownLatch(1);
+  private CountDownLatch serverStartLatch = new CountDownLatch(1);
   private byte[] pingBuffer, receivedPingBuffer, pongBuffer;
 
   @Test
+  @Timeout(30)
   public void testIssue() throws Exception {
     int port = SocketUtil.getAvailablePort();
     WebSocketClient client = new WebSocketClient(new URI("ws://localhost:" + port)) {
@@ -102,6 +107,7 @@ public class Issue941Test {
 
       @Override
       public void onStart() {
+        serverStartLatch.countDown();
       }
 
       @Override
@@ -112,12 +118,15 @@ public class Issue941Test {
       }
     };
 
+    // Wait for the server to be bound before connecting; otherwise the client may be
+    // refused and the ping/pong latches below would never be released (CI hang).
     server.start();
-    client.connectBlocking();
+    assertTrue(serverStartLatch.await(10, TimeUnit.SECONDS), "server did not start");
+    assertTrue(client.connectBlocking(10, TimeUnit.SECONDS), "client did not connect");
     client.setConnectionLostTimeout(1);
-    pingLatch.await();
+    assertTrue(pingLatch.await(10, TimeUnit.SECONDS), "server did not receive ping");
     assertArrayEquals(pingBuffer, receivedPingBuffer);
-    pongLatch.await();
+    assertTrue(pongLatch.await(10, TimeUnit.SECONDS), "client did not receive pong");
     assertArrayEquals(pingBuffer, pongBuffer);
   }
 }
