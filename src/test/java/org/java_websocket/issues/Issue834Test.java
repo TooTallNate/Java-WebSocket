@@ -2,6 +2,8 @@ package org.java_websocket.issues;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
@@ -43,10 +45,14 @@ public class Issue834Test {
       }
     };
 
-    Set<Thread> threadSet2 = Thread.getAllStackTraces().keySet();
+    // Only look for threads that are new since threadSet1. Comparing the full sets is flaky,
+    // because threads left over from earlier tests may exit while this test runs.
+    Set<Thread> newThreads = new HashSet<>(Thread.getAllStackTraces().keySet());
+    newThreads.removeAll(threadSet1);
+    newThreads.removeIf(t -> !t.isAlive());
 
     //checks that no threads are started in the constructor
-    assertEquals(threadSet1, threadSet2);
+    assertEquals(Collections.emptySet(), newThreads);
 
   }
 

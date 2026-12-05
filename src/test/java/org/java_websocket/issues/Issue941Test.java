@@ -30,6 +30,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.java_websocket.WebSocket;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.framing.Framedata;
@@ -39,16 +40,20 @@ import org.java_websocket.handshake.ServerHandshake;
 import org.java_websocket.server.WebSocketServer;
 import org.java_websocket.util.SocketUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class Issue941Test {
 
   private CountDownLatch pingLatch = new CountDownLatch(1);
   private CountDownLatch pongLatch = new CountDownLatch(1);
+  private CountDownLatch serverStartLatch = new CountDownLatch(1);
   private byte[] pingBuffer, receivedPingBuffer, pongBuffer;
 
   @Test
+  @Timeout(15)
   public void testIssue() throws Exception {
     int port = SocketUtil.getAvailablePort();
     WebSocketClient client = new WebSocketClient(new URI("ws://localhost:" + port)) {
@@ -102,6 +107,7 @@ public class Issue941Test {
 
       @Override
       public void onStart() {
+        serverStartLatch.countDown();
       }
 
       @Override
@@ -112,12 +118,20 @@ public class Issue941Test {
       }
     };
 
+    // start() is asynchronous: wait until the server is listening, otherwise connectBlocking()
+    // can fail with "Connection refused", no ping is ever sent and the latches below never fire.
     server.start();
-    client.connectBlocking();
-    client.setConnectionLostTimeout(1);
-    pingLatch.await();
-    assertArrayEquals(pingBuffer, receivedPingBuffer);
-    pongLatch.await();
-    assertArrayEquals(pingBuffer, pongBuffer);
+    assertTrue(serverStartLatch.await(5, TimeUnit.SECONDS), "server did not start");
+    try {
+      assertTrue(client.connectBlocking(5, TimeUnit.SECONDS), "client did not connect");
+      client.setConnectionLostTimeout(1);
+      assertTrue(pingLatch.await(5, TimeUnit.SECONDS), "server did not receive a ping");
+      assertArrayEquals(pingBuffer, receivedPingBuffer);
+      assertTrue(pongLatch.await(5, TimeUnit.SECONDS), "client did not receive a pong");
+      assertArrayEquals(pingBuffer, pongBuffer);
+    } finally {
+      client.closeBlocking();
+      server.stop();
+    }
   }
 }
