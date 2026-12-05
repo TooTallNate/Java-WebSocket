@@ -138,6 +138,11 @@ public class Issue997Test {
         // Allow generous time for the TLS handshake on slow CI runners; a 1s timeout
         // intermittently expired before onOpen/onError fired, making the asserts flaky.
         client.connectBlocking(10, TimeUnit.SECONDS);
+        // connectBlocking() can return as soon as onClose fires. The TLS handshake runs on
+        // whichever client thread (reader or writer) touches the socket first, and the other
+        // thread may see a plain SocketException and close the connection before
+        // onError(SSLHandshakeException) has been delivered. Wait for the real outcome.
+        client.outcomeLatch.await(5, TimeUnit.SECONDS);
         return client;
     }
 
@@ -147,6 +152,7 @@ public class Issue997Test {
         private final String endpointIdentificationAlgorithm;
         public volatile boolean onSSLError = false;
         public volatile boolean onOpen = false;
+        public final CountDownLatch outcomeLatch = new CountDownLatch(1);
 
         public SSLWebSocketClient(String address, int port, String endpointIdentificationAlgorithm)
                 throws URISyntaxException {
@@ -157,6 +163,7 @@ public class Issue997Test {
         @Override
         public void onOpen(ServerHandshake handshakedata) {
             this.onOpen = true;
+            outcomeLatch.countDown();
         }
 
         @Override
@@ -171,6 +178,7 @@ public class Issue997Test {
         public void onError(Exception ex) {
             if (ex instanceof SSLHandshakeException) {
                 this.onSSLError = true;
+                outcomeLatch.countDown();
             }
         }
 
