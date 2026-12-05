@@ -2,6 +2,8 @@ package org.java_websocket.client;
 
 import java.io.IOException;
 import java.net.*;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.*;
 
@@ -71,8 +73,23 @@ public class ConnectBlockingTest {
         server.interrupt();
         server.join();
 
-        Set<Thread> threadSet2 = Thread.getAllStackTraces().keySet();
-        assertEquals(threadSet1, threadSet2, "no threads left over");
+        // A thread whose join() already returned can still be listed by getAllStackTraces() for a
+        // brief moment while the JVM finishes tearing it down, and threads leaked by earlier tests
+        // may exit while this test runs. Only fail on new threads that stay alive.
+        Set<Thread> leftover = newLiveThreads(threadSet1);
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!leftover.isEmpty() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+            leftover = newLiveThreads(threadSet1);
+        }
+        assertEquals(Collections.emptySet(), leftover, "no threads left over");
         assertTrue(client.getReadyState() == ReadyState.CLOSED || client.getReadyState() == ReadyState.NOT_YET_CONNECTED, "WebSocket is in closed state");
+    }
+
+    private static Set<Thread> newLiveThreads(Set<Thread> before) {
+        Set<Thread> threads = new HashSet<>(Thread.getAllStackTraces().keySet());
+        threads.removeAll(before);
+        threads.removeIf(t -> !t.isAlive());
+        return threads;
     }
 }

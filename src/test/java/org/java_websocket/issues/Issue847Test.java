@@ -70,12 +70,14 @@ public class Issue847Test {
   @BeforeAll
   public static void startServer() throws Exception {
     port = SocketUtil.getAvailablePort();
+    // Bind before starting the accept thread so the first test cannot race the bind and
+    // fail with "Connection refused".
+    serverSocket = new ServerSocket(port);
+    serverSocket.setReuseAddress(true);
     thread = new Thread(
         new Runnable() {
           public void run() {
             try {
-              serverSocket = new ServerSocket(port);
-              serverSocket.setReuseAddress(true);
               while (true) {
                 Socket client = null;
                 try {
