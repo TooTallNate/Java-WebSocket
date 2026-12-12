@@ -6,6 +6,7 @@ import java.util.zip.Deflater;
 
 import org.java_websocket.exceptions.InvalidDataException;
 import org.java_websocket.extensions.permessage_deflate.PerMessageDeflateExtension;
+import org.java_websocket.framing.BinaryFrame;
 import org.java_websocket.framing.ContinuousFrame;
 import org.java_websocket.framing.TextFrame;
 import org.junit.jupiter.api.Test;
@@ -316,5 +317,22 @@ public class PerMessageDeflateExtensionTest {
     assertFalse(deflateExtension.isServerNoContextTakeover());
     assertEquals(64, deflateExtension.getThreshold());
     assertEquals(Deflater.DEFAULT_COMPRESSION, deflateExtension.getCompressionLevel());
+  }
+
+  @Test
+  public void testDefaultDecompressedFragmentSizeLimited() throws InvalidDataException {
+    // 24 MiB of zeros compresses to a tiny frame but inflates past the default cap.
+    byte[] message = new byte[24 * 1024 * 1024];
+
+    PerMessageDeflateExtension encoder = new PerMessageDeflateExtension();
+    encoder.setThreshold(0);
+    BinaryFrame frame = new BinaryFrame();
+    frame.setFin(true);
+    frame.setPayload(ByteBuffer.wrap(message));
+    encoder.encodeFrame(frame);
+    assertTrue(frame.isRSV1());
+
+    PerMessageDeflateExtension decoder = new PerMessageDeflateExtension();
+    assertThrows(InvalidDataException.class, () -> decoder.decodeFrame(frame));
   }
 }

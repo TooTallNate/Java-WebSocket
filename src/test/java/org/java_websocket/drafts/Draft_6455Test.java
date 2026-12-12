@@ -36,6 +36,7 @@ import org.java_websocket.exceptions.LimitExceededException;
 import org.java_websocket.extensions.DefaultExtension;
 import org.java_websocket.extensions.IExtension;
 import org.java_websocket.framing.BinaryFrame;
+import org.java_websocket.framing.ContinuousFrame;
 import org.java_websocket.framing.Framedata;
 import org.java_websocket.framing.TextFrame;
 import org.java_websocket.handshake.HandshakeImpl1Client;
@@ -140,6 +141,53 @@ public class Draft_6455Test {
     frame.putLong(declaredLength);
     frame.flip();
     assertThrows(LimitExceededException.class, () -> draft.translateFrame(frame));
+  }
+
+  @Test
+  public void testContinuationFrameAccumulationLimit() throws Exception {
+    int maxFrameSize = 1024;
+    Draft_6455 draft = new Draft_6455(Collections.<IExtension>emptyList(),
+        Collections.<IProtocol>emptyList(), maxFrameSize);
+
+    BinaryFrame start = new BinaryFrame();
+    start.setFin(false);
+    start.setPayload(ByteBuffer.wrap(new byte[512]));
+    draft.processFrame(null, start);
+
+    ContinuousFrame middle = new ContinuousFrame();
+    middle.setFin(false);
+    middle.setPayload(ByteBuffer.wrap(new byte[512]));
+    draft.processFrame(null, middle); // total 1024, still within the limit
+
+    ContinuousFrame overflow = new ContinuousFrame();
+    overflow.setFin(false);
+    overflow.setPayload(ByteBuffer.wrap(new byte[512]));
+    assertThrows(LimitExceededException.class, () -> draft.processFrame(null, overflow));
+  }
+
+  @Test
+  public void testServerRejectsMissingUpgradeOrConnection() throws Exception {
+    Draft_6455 draft = new Draft_6455(Collections.<IExtension>emptyList(),
+        Collections.<IProtocol>singletonList(new Protocol("chat")));
+
+    HandshakeImpl1Client valid = new HandshakeImpl1Client();
+    valid.put("Upgrade", "websocket");
+    valid.put("Connection", "Upgrade");
+    valid.put("Sec-WebSocket-Version", "13");
+    valid.put("Sec-WebSocket-Protocol", "chat");
+    assertEquals(HandshakeState.MATCHED, draft.acceptHandshakeAsServer(valid));
+
+    HandshakeImpl1Client noUpgrade = new HandshakeImpl1Client();
+    noUpgrade.put("Connection", "Upgrade");
+    noUpgrade.put("Sec-WebSocket-Version", "13");
+    noUpgrade.put("Sec-WebSocket-Protocol", "chat");
+    assertEquals(HandshakeState.NOT_MATCHED, draft.acceptHandshakeAsServer(noUpgrade));
+
+    HandshakeImpl1Client noConnection = new HandshakeImpl1Client();
+    noConnection.put("Upgrade", "websocket");
+    noConnection.put("Sec-WebSocket-Version", "13");
+    noConnection.put("Sec-WebSocket-Protocol", "chat");
+    assertEquals(HandshakeState.NOT_MATCHED, draft.acceptHandshakeAsServer(noConnection));
   }
 
   @Test

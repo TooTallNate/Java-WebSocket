@@ -86,6 +86,14 @@ public class WebSocketImpl implements WebSocket {
   public static final int DEFAULT_WSS_PORT = 443;
 
   /**
+   * Maximum number of bytes an incomplete handshake may accumulate before the connection is
+   * rejected. Without this cap a peer can keep sending an unterminated handshake and grow
+   * {@link #tmpHandshakeBytes} without bound. 64 KiB comfortably fits legitimate request/response
+   * headers (cookies, auth tokens) while bounding the pre-connection buffer.
+   */
+  private static final int MAX_HANDSHAKE_SIZE = 64 * 1024;
+
+  /**
    * Logger instance
    *
    * @since 1.4.0
@@ -261,6 +269,11 @@ public class WebSocketImpl implements WebSocket {
       tmpHandshakeBytes.put(socketBufferNew);
       tmpHandshakeBytes.flip();
       socketBuffer = tmpHandshakeBytes;
+    }
+    if (socketBuffer.remaining() > MAX_HANDSHAKE_SIZE) {
+      log.trace("Closing due to handshake exceeding {} bytes", MAX_HANDSHAKE_SIZE);
+      flushAndClose(CloseFrame.TOOBIG, "handshake exceeds maximum size", false);
+      return false;
     }
     socketBuffer.mark();
     try {

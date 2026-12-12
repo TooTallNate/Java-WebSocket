@@ -72,6 +72,15 @@ public class PerMessageDeflateExtension extends CompressionExtension {
   public static int DEFAULT_SERVER_MAX_WINDOW_BITS = MAXIMUM_SERVER_MAX_WINDOW_BITS;
   public static int DEFAULT_COMPRESSION_THRESHOLD = 64;
 
+  /**
+   * Default maximum size of a message after decompression (16 MiB) when none is configured. A
+   * compressed frame passes the wire-size {@code maxFrameSize} check before it is inflated, so
+   * without this cap a small frame could inflate without bound (decompression bomb). Matches the
+   * 16 MiB convention used for {@link org.java_websocket.drafts.Draft_6455#DEFAULT_MAX_FRAME_SIZE}.
+   * A value of 0 disables the limit.
+   */
+  public static final int DEFAULT_MAX_FRAGMENT_SIZE = 16 * 1024 * 1024;
+
   // RFC 7692 tail end to be removed from compressed data and appended when decompressing
   public static final byte[] EMPTY_DEFLATE_BLOCK =
       new byte[] {0x00, 0x00, (byte) 0xff, (byte) 0xff};
@@ -104,7 +113,7 @@ public class PerMessageDeflateExtension extends CompressionExtension {
   }
 
   public PerMessageDeflateExtension(int compressionLevel) {
-    this(compressionLevel, Integer.MAX_VALUE);
+    this(compressionLevel, DEFAULT_MAX_FRAGMENT_SIZE);
   }
 
   /**

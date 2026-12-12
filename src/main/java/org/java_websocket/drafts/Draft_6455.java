@@ -273,6 +273,10 @@ public class Draft_6455 extends Draft {
       log.trace("acceptHandshakeAsServer - Wrong websocket version.");
       return HandshakeState.NOT_MATCHED;
     }
+    if (!basicAccept(handshakedata)) {
+      log.trace("acceptHandshakeAsServer - Missing/wrong upgrade or connection in handshake.");
+      return HandshakeState.NOT_MATCHED;
+    }
     HandshakeState extensionState = HandshakeState.NOT_MATCHED;
     String requestedExtension = handshakedata.getFieldValue(SEC_WEB_SOCKET_EXTENSIONS);
     for (IExtension knownExtension : knownExtensions) {
@@ -959,6 +963,7 @@ public class Draft_6455 extends Draft {
     //Checking if the current continuous frame contains a correct payload with the other frames combined
     if (curop == Opcode.CONTINUOUS && currentContinuousFrame != null) {
       addToBufferList(frame.getPayloadData());
+      checkBufferLimit();
     }
   }
 

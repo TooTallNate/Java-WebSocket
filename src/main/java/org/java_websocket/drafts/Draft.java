@@ -117,11 +117,15 @@ public abstract class Draft {
         throw new InvalidHandshakeException("not an http header");
       }
       // If the handshake contains already a specific key, append the new value
-      if (handshake.hasFieldValue(pair[0])) {
-        handshake.put(pair[0],
-            handshake.getFieldValue(pair[0]) + "; " + pair[1].replaceFirst("^ +", ""));
-      } else {
-        handshake.put(pair[0], pair[1].replaceFirst("^ +", ""));
+      try {
+        if (handshake.hasFieldValue(pair[0])) {
+          handshake.put(pair[0],
+              handshake.getFieldValue(pair[0]) + "; " + pair[1].replaceFirst("^ +", ""));
+        } else {
+          handshake.put(pair[0], pair[1].replaceFirst("^ +", ""));
+        }
+      } catch (IllegalArgumentException e) {
+        throw new InvalidHandshakeException("illegal character in header");
       }
       line = readStringLine(buf);
     }

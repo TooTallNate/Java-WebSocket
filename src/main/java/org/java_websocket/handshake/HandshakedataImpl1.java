@@ -77,7 +77,30 @@ public class HandshakedataImpl1 implements HandshakeBuilder {
 
   @Override
   public void put(String name, String value) {
+    rejectControlChars("header name", name);
+    rejectControlChars("header value", value);
     map.put(name, value);
+  }
+
+  /**
+   * Reject CR, LF and NUL in a header name or value. These characters let a caller split the
+   * serialized handshake and inject arbitrary headers or body (CRLF / header injection), since
+   * {@code Draft.createHandshake} writes names and values verbatim.
+   *
+   * @param what  label for the error message
+   * @param field the name or value to check
+   * @throws IllegalArgumentException if the field contains a forbidden character
+   */
+  private static void rejectControlChars(String what, String field) {
+    if (field == null) {
+      return;
+    }
+    for (int i = 0; i < field.length(); i++) {
+      char c = field.charAt(i);
+      if (c == '\r' || c == '\n' || c == '\0') {
+        throw new IllegalArgumentException("Illegal character in " + what);
+      }
+    }
   }
 
   @Override
