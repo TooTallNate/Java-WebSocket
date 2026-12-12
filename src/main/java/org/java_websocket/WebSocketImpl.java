@@ -44,6 +44,7 @@ import org.java_websocket.enums.HandshakeState;
 import org.java_websocket.enums.Opcode;
 import org.java_websocket.enums.ReadyState;
 import org.java_websocket.enums.Role;
+import org.java_websocket.exceptions.HandshakeRejectionException;
 import org.java_websocket.exceptions.IncompleteHandshakeException;
 import org.java_websocket.exceptions.InvalidDataException;
 import org.java_websocket.exceptions.InvalidHandshakeException;
@@ -437,7 +438,11 @@ public class WebSocketImpl implements WebSocket {
    * @param exception the InvalidDataException causing this problem
    */
   private void closeConnectionDueToWrongHandshake(InvalidDataException exception) {
-    write(generateHttpResponseDueToError(404));
+    int httpErrorCode = 404;
+    if (exception instanceof HandshakeRejectionException) {
+      httpErrorCode = ((HandshakeRejectionException) exception).getHttpErrorCode();
+    }
+    write(generateHttpResponseDueToError(httpErrorCode));
     flushAndClose(exception.getCloseCode(), exception.getMessage(), false);
   }
 
@@ -460,12 +465,61 @@ public class WebSocketImpl implements WebSocket {
   private ByteBuffer generateHttpResponseDueToError(int errorCode) {
     String errorCodeDescription;
     switch (errorCode) {
+      case 400:
+        errorCodeDescription = "400 Bad Request";
+        break;
+      case 401:
+        errorCodeDescription = "401 Unauthorized";
+        break;
+      case 403:
+        errorCodeDescription = "403 Forbidden";
+        break;
       case 404:
         errorCodeDescription = "404 WebSocket Upgrade Failure";
         break;
+      case 405:
+        errorCodeDescription = "405 Method Not Allowed";
+        break;
+      case 406:
+        errorCodeDescription = "406 Not Acceptable";
+        break;
+      case 408:
+        errorCodeDescription = "408 Request Timeout";
+        break;
+      case 409:
+        errorCodeDescription = "409 Conflict";
+        break;
+      case 410:
+        errorCodeDescription = "410 Gone";
+        break;
+      case 426:
+        errorCodeDescription = "426 Upgrade Required";
+        break;
+      case 429:
+        errorCodeDescription = "429 Too Many Requests";
+        break;
       case 500:
-      default:
         errorCodeDescription = "500 Internal Server Error";
+        break;
+      case 501:
+        errorCodeDescription = "501 Not Implemented";
+        break;
+      case 502:
+        errorCodeDescription = "502 Bad Gateway";
+        break;
+      case 503:
+        errorCodeDescription = "503 Service Unavailable";
+        break;
+      case 504:
+        errorCodeDescription = "504 Gateway Timeout";
+        break;
+      default:
+        if (errorCode >= 400 && errorCode < 600) {
+          errorCodeDescription = errorCode + " WebSocket Upgrade Failure";
+        } else {
+          errorCodeDescription = "500 Internal Server Error";
+        }
+        break;
     }
     return ByteBuffer.wrap(Charsetfunctions.asciiBytes("HTTP/1.1 " + errorCodeDescription
         + "\r\nContent-Type: text/html\r\nServer: TooTallNate Java-WebSocket\r\nContent-Length: "
