@@ -100,6 +100,7 @@ public class PerMessageDeflateExtension extends CompressionExtension {
   private boolean serverNoContextTakeover;
   private int clientMaxWindowBits;
   private int serverMaxWindowBits;
+  private boolean isServerMaxWindowBitsOffered;
 
   private boolean isCompressorResetRequired;
   private boolean isDecompressorResetAllowed;
@@ -133,6 +134,7 @@ public class PerMessageDeflateExtension extends CompressionExtension {
     serverNoContextTakeover = DEFAULT_SERVER_NO_CONTEXT_TAKEOVER;
     clientMaxWindowBits = DEFAULT_CLIENT_MAX_WINDOW_BITS;
     serverMaxWindowBits = DEFAULT_SERVER_MAX_WINDOW_BITS;
+    isServerMaxWindowBitsOffered = false;
     isCompressorResetRequired = false;
     isDecompressorResetAllowed = false;
     isCompressing = false;
@@ -460,6 +462,9 @@ public class PerMessageDeflateExtension extends CompressionExtension {
     serverNoContextTakeover |= offerServerNoContextTakeover;
     clientMaxWindowBits = offerClientMaxWindowBits.orElse(clientMaxWindowBits);
     serverMaxWindowBits = offerServerMaxWindowBits.orElse(serverMaxWindowBits);
+    // RFC 7692: A server accepts an extension negotiation offer with the "server_max_window_bits"
+    // extension parameter by including it in the extension negotiation response.
+    isServerMaxWindowBitsOffered = offerServerMaxWindowBits.isPresent();
 
     // RFC 7692: The extension parameters with the "server_" prefix are used by the server to
     // configure its compressor. The extension parameters with the "client_" prefix are used by
@@ -563,7 +568,7 @@ public class PerMessageDeflateExtension extends CompressionExtension {
         + (clientMaxWindowBits != DEFAULT_CLIENT_MAX_WINDOW_BITS
             ? "; " + PARAMETER_CLIENT_MAX_WINDOW_BITS + "=" + clientMaxWindowBits
             : "")
-        + (serverMaxWindowBits != DEFAULT_SERVER_MAX_WINDOW_BITS
+        + (serverMaxWindowBits != DEFAULT_SERVER_MAX_WINDOW_BITS || isServerMaxWindowBitsOffered
             ? "; " + PARAMETER_SERVER_MAX_WINDOW_BITS + "=" + serverMaxWindowBits
             : "");
   }
