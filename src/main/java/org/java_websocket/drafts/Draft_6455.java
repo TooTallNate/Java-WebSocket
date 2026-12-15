@@ -38,6 +38,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.regex.Pattern;
 import org.java_websocket.WebSocketImpl;
 import org.java_websocket.enums.CloseHandshakeType;
 import org.java_websocket.enums.HandshakeState;
@@ -79,6 +80,12 @@ public class Draft_6455 extends Draft {
    * Handshake specific field for the key
    */
   private static final String SEC_WEB_SOCKET_KEY = "Sec-WebSocket-Key";
+
+  /**
+   * A base64-encoded 16-byte value: 22 base64 characters followed by "=="
+   */
+  private static final Pattern SEC_WEB_SOCKET_KEY_PATTERN = Pattern
+      .compile("[A-Za-z0-9+/]{22}==");
 
   /**
    * Handshake specific field for the protocol
@@ -457,6 +464,10 @@ public class Draft_6455 extends Draft {
     String seckey = request.getFieldValue(SEC_WEB_SOCKET_KEY);
     if (seckey == null || "".equals(seckey)) {
       throw new InvalidHandshakeException("missing Sec-WebSocket-Key");
+    }
+    // RFC 6455 4.2.1: base64-encoded value that, when decoded, is 16 bytes in length
+    if (!SEC_WEB_SOCKET_KEY_PATTERN.matcher(seckey.trim()).matches()) {
+      throw new InvalidHandshakeException("invalid Sec-WebSocket-Key");
     }
     response.put(SEC_WEB_SOCKET_ACCEPT, generateFinalKey(seckey));
     if (getExtension().getProvidedExtensionAsServer().length() != 0) {
