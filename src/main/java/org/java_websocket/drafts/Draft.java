@@ -116,11 +116,12 @@ public abstract class Draft {
       if (pair.length != 2) {
         throw new InvalidHandshakeException("not an http header");
       }
-      // If the handshake contains already a specific key, append the new value
+      // If the handshake contains already a specific key, append the new value as a
+      // comma-separated list (RFC 9110 5.3)
       try {
         if (handshake.hasFieldValue(pair[0])) {
           handshake.put(pair[0],
-              handshake.getFieldValue(pair[0]) + "; " + pair[1].replaceFirst("^ +", ""));
+              handshake.getFieldValue(pair[0]) + ", " + pair[1].replaceFirst("^ +", ""));
         } else {
           handshake.put(pair[0], pair[1].replaceFirst("^ +", ""));
         }
