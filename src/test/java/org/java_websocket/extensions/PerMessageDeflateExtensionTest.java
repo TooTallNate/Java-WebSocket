@@ -166,6 +166,45 @@ public class PerMessageDeflateExtensionTest {
   }
 
   @Test
+  public void testAcceptProvidedExtensionAsServerWithServerMaxWindowBits()
+      throws InvalidDataException {
+    // control: no server_max_window_bits offered, none in the response
+    PerMessageDeflateExtension deflateExtension = new PerMessageDeflateExtension();
+    assertTrue(deflateExtension.acceptProvidedExtensionAsServer("permessage-deflate"));
+    assertEquals("permessage-deflate", deflateExtension.getProvidedExtensionAsServer());
+    // RFC 7692 7.1.2.1: the offer is accepted by including the parameter in the response
+    deflateExtension = new PerMessageDeflateExtension();
+    assertTrue(deflateExtension
+        .acceptProvidedExtensionAsServer("permessage-deflate; server_max_window_bits=15"));
+    assertEquals("permessage-deflate; server_max_window_bits=15",
+        deflateExtension.getProvidedExtensionAsServer());
+    // the client that made the offer accepts the response
+    PerMessageDeflateExtension client = new PerMessageDeflateExtension();
+    assertTrue(client.acceptProvidedExtensionAsClient(
+        deflateExtension.getProvidedExtensionAsServer()));
+    // and compressed messages still round-trip, with context takeover
+    String message = "a message long enough to be compressed, "
+        + "a message long enough to be compressed";
+    for (int i = 0; i < 2; i++) {
+      TextFrame frame = new TextFrame();
+      frame.setPayload(ByteBuffer.wrap(message.getBytes()));
+      deflateExtension.encodeFrame(frame);
+      assertTrue(frame.isRSV1());
+      client.decodeFrame(frame);
+      assertEquals(message, new String(frame.getPayloadData().array()));
+    }
+    // a smaller window cannot be used by the Deflater: the offer is still declined
+    deflateExtension = new PerMessageDeflateExtension();
+    assertFalse(deflateExtension
+        .acceptProvidedExtensionAsServer("permessage-deflate; server_max_window_bits=10"));
+    // a declined first offer does not leak into the response to the fallback offer
+    deflateExtension = new PerMessageDeflateExtension();
+    assertTrue(deflateExtension.acceptProvidedExtensionAsServer(
+        "permessage-deflate; server_max_window_bits=10, permessage-deflate"));
+    assertEquals("permessage-deflate", deflateExtension.getProvidedExtensionAsServer());
+  }
+
+  @Test
   public void testAcceptProvidedExtensionAsClient() {
     PerMessageDeflateExtension deflateExtension = new PerMessageDeflateExtension();
     assertTrue(deflateExtension.acceptProvidedExtensionAsClient("permessage-deflate"));
