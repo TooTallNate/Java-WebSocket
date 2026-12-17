@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.List;
 import org.java_websocket.enums.CloseHandshakeType;
 import org.java_websocket.enums.HandshakeState;
+import org.java_websocket.exceptions.InvalidFrameException;
 import org.java_websocket.exceptions.InvalidHandshakeException;
 import org.java_websocket.exceptions.LimitExceededException;
 import org.java_websocket.extensions.DefaultExtension;
@@ -141,6 +142,25 @@ public class Draft_6455Test {
     frame.putLong(declaredLength);
     frame.flip();
     assertThrows(LimitExceededException.class, () -> draft.translateFrame(frame));
+  }
+
+  @Test
+  public void testNonMinimalPayloadLengthRejected() {
+    // A 2-byte payload sent with the 126 extended length form.
+    ByteBuffer frame126 = ByteBuffer.wrap(new byte[] {(byte) 0x81, 0x7e, 0x00, 0x02, 'H', 'i'});
+    assertThrows(InvalidFrameException.class, () -> new Draft_6455().translateFrame(frame126));
+
+    // The same payload sent with the 127 extended length form.
+    ByteBuffer frame127 = ByteBuffer.wrap(
+        new byte[] {(byte) 0x81, 0x7f, 0, 0, 0, 0, 0, 0, 0, 2, 'H', 'i'});
+    assertThrows(InvalidFrameException.class, () -> new Draft_6455().translateFrame(frame127));
+  }
+
+  @Test
+  public void testMinimalPayloadLengthAccepted() throws Exception {
+    ByteBuffer frame = ByteBuffer.wrap(new byte[] {(byte) 0x81, 0x02, 'H', 'i'});
+    assertEquals("Hi", new String(
+        new Draft_6455().translateFrame(frame).iterator().next().getPayloadData().array()));
   }
 
   @Test
