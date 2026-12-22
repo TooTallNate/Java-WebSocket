@@ -32,6 +32,7 @@ import java.util.Collections;
 import org.java_websocket.WebSocket;
 import org.java_websocket.drafts.Draft;
 import org.java_websocket.drafts.Draft_6455;
+import org.java_websocket.extensions.IExtension;
 import org.java_websocket.extensions.permessage_deflate.PerMessageDeflateExtension;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
@@ -104,7 +105,9 @@ public class AutobahnServerTest extends WebSocketServer {
     PerMessageDeflateExtension perMessageDeflateExtension = new PerMessageDeflateExtension();
     perMessageDeflateExtension.setThreshold(0);
     AutobahnServerTest test = new AutobahnServerTest(port, limit,
-        new Draft_6455(perMessageDeflateExtension));
+        // Autobahn 9.x sends up to 16 MiB, leave headroom above the default frame limit
+        new Draft_6455(Collections.<IExtension>singletonList(perMessageDeflateExtension),
+            32 * 1024 * 1024));
     test.setConnectionLostTimeout(0);
     test.start();
   }

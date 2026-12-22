@@ -30,9 +30,11 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.drafts.Draft;
 import org.java_websocket.drafts.Draft_6455;
+import org.java_websocket.extensions.IExtension;
 import org.java_websocket.handshake.ServerHandshake;
 
 public class AutobahnClientTest extends WebSocketClient {
@@ -60,7 +62,8 @@ public class AutobahnClientTest extends WebSocketClient {
       BufferedReader sysin = new BufferedReader(new InputStreamReader(System.in));
 
       /*First of the thinks a programmer might want to change*/
-      Draft d = new Draft_6455();
+      // Autobahn 9.x sends up to 16 MiB, leave headroom above the default frame limit
+      Draft d = new Draft_6455(Collections.<IExtension>emptyList(), 32 * 1024 * 1024);
       String clientname = "tootallnate/websocket";
 
       String protocol = "ws";
