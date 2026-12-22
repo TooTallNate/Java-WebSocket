@@ -131,6 +131,11 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
   private int maxPendingConnections = -1;
 
   /**
+   * Attribute to send the "Server" header in responses
+   */
+  private boolean sendServerHeader = true;
+
+  /**
    * Creates a WebSocketServer that will attempt to listen on port <var>WebSocketImpl.DEFAULT_PORT</var>.
    *
    * @see #WebSocketServer(InetSocketAddress, int, List, Collection) more details here
@@ -399,6 +404,27 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     return maxPendingConnections;
   }
 
+  /**
+   * Set whether responses contain the "Server" header, which discloses the server implementation.
+   * Only affects connections accepted after this call.
+   *
+   * @param sendServerHeader false to omit the header (default: true)
+   * @since 1.6.2
+   */
+  public void setSendServerHeader(boolean sendServerHeader) {
+    this.sendServerHeader = sendServerHeader;
+  }
+
+  /**
+   * Getter for the "Server" header option
+   *
+   * @return true, if responses contain the "Server" header
+   * @since 1.6.2
+   */
+  public boolean isSendServerHeader() {
+    return sendServerHeader;
+  }
+
   // Runnable IMPLEMENTATION /////////////////////////////////////////////////
   public void run() {
     if (!doEnsureSingleThread()) {
@@ -518,6 +544,7 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     socket.setTcpNoDelay(isTcpNoDelay());
     socket.setKeepAlive(true);
     WebSocketImpl w = wsf.createWebSocket(this, drafts);
+    w.setSendServerHeader(isSendServerHeader());
     w.setSelectionKey(channel.register(selector, SelectionKey.OP_READ, w));
     try {
       w.setChannel(wsf.wrapChannel(channel, w.getSelectionKey()));

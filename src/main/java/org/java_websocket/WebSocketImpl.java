@@ -54,6 +54,7 @@ import org.java_websocket.framing.Framedata;
 import org.java_websocket.framing.PingFrame;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.handshake.ClientHandshakeBuilder;
+import org.java_websocket.handshake.HandshakeBuilder;
 import org.java_websocket.handshake.Handshakedata;
 import org.java_websocket.handshake.ServerHandshake;
 import org.java_websocket.handshake.ServerHandshakeBuilder;
@@ -183,6 +184,16 @@ public class WebSocketImpl implements WebSocket {
   private Object attachment;
 
   /**
+   * Value of the "Server" header in handshake and error responses
+   */
+  private static final String SERVER_HEADER_VALUE = "TooTallNate Java-WebSocket";
+
+  /**
+   * Attribute to send the "Server" header in responses
+   */
+  private boolean sendServerHeader = true;
+
+  /**
    * Creates a websocket with server role
    *
    * @param listener The listener for this instance
@@ -218,6 +229,26 @@ public class WebSocketImpl implements WebSocket {
     if (draft != null) {
       this.draft = draft.copyInstance();
     }
+  }
+
+  /**
+   * Getter for the "Server" header option
+   *
+   * @return true, if responses contain the "Server" header
+   * @since 1.6.2
+   */
+  public boolean isSendServerHeader() {
+    return sendServerHeader;
+  }
+
+  /**
+   * Set whether responses contain the "Server" header, which discloses the server implementation
+   *
+   * @param sendServerHeader false to omit the header (default: true)
+   * @since 1.6.2
+   */
+  public void setSendServerHeader(boolean sendServerHeader) {
+    this.sendServerHeader = sendServerHeader;
   }
 
   /**
@@ -310,8 +341,12 @@ public class WebSocketImpl implements WebSocket {
                     closeConnectionDueToInternalServerError(e);
                     return false;
                   }
-                  write(d.createHandshake(
-                      d.postProcessHandshakeResponseAsServer(handshake, response)));
+                  HandshakeBuilder serverHandshake =
+                      d.postProcessHandshakeResponseAsServer(handshake, response);
+                  if (sendServerHeader && !serverHandshake.hasFieldValue("Server")) {
+                    serverHandshake.put("Server", SERVER_HEADER_VALUE);
+                  }
+                  write(d.createHandshake(serverHandshake));
                   draft = d;
                   open(handshake);
                   return true;
@@ -468,7 +503,9 @@ public class WebSocketImpl implements WebSocket {
         errorCodeDescription = "500 Internal Server Error";
     }
     return ByteBuffer.wrap(Charsetfunctions.asciiBytes("HTTP/1.1 " + errorCodeDescription
-        + "\r\nContent-Type: text/html\r\nServer: TooTallNate Java-WebSocket\r\nContent-Length: "
+        + "\r\nContent-Type: text/html\r\n"
+        + (sendServerHeader ? "Server: " + SERVER_HEADER_VALUE + "\r\n" : "")
+        + "Content-Length: "
         + (48 + errorCodeDescription.length()) + "\r\n\r\n<html><head></head><body><h1>"
         + errorCodeDescription + "</h1></body></html>"));
   }
