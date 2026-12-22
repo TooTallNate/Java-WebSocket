@@ -1,6 +1,53 @@
 # Change log
 
 ###############################################################################
+## Version Release 1.6.1 (2026/12/22)
+
+#### Breaking Changes
+
+* [PR 1509](https://github.com/TooTallNate/Java-WebSocket/pull/1509) - The default maximum frame size is now 16 MiB instead of unlimited
+* [PR 1519](https://github.com/TooTallNate/Java-WebSocket/pull/1519) - Limit fragmented messages, decompressed fragments and handshake size, reject CR/LF/NUL in header names and values, verify Upgrade/Connection headers in the server handshake
+
+#### Bugs Fixed
+
+* [Issue 1512](https://github.com/TooTallNate/Java-WebSocket/issues/1512) - Draft_6455 corrupts payloads from sliced buffers and rejects direct/read-only input ([PR 1513](https://github.com/TooTallNate/Java-WebSocket/pull/1513))
+* [Issue 1507](https://github.com/TooTallNate/Java-WebSocket/issues/1507) - Default maxFrameSize allows declared-length pre-allocation and OOM crash of the server ([PR 1509](https://github.com/TooTallNate/Java-WebSocket/pull/1509))
+* [Issue 1460](https://github.com/TooTallNate/Java-WebSocket/issues/1460) - Unhandled Throwable in WebSocketClient ([PR 1510](https://github.com/TooTallNate/Java-WebSocket/pull/1510))
+* [PR 1519](https://github.com/TooTallNate/Java-WebSocket/pull/1519) - Memory usage issues and stricter input checks
+* [PR 1513](https://github.com/TooTallNate/Java-WebSocket/pull/1513) - Decode frames from sliced, direct and read-only buffers
+* [PR 1510](https://github.com/TooTallNate/Java-WebSocket/pull/1510) - Handle fatal Errors in WebSocketClient read loop
+* [PR 1509](https://github.com/TooTallNate/Java-WebSocket/pull/1509) - Cap default maxFrameSize and enforce it before allocation
+* [PR 1494](https://github.com/TooTallNate/Java-WebSocket/pull/1494) - WebSocketServer crashes when overridden methods throw exceptions
+
+#### New Features
+
+* [Issue 1464](https://github.com/TooTallNate/Java-WebSocket/issues/1464) - Add reconnectBlocking with timeout ([PR 1465](https://github.com/TooTallNate/Java-WebSocket/pull/1465))
+* [PR 1465](https://github.com/TooTallNate/Java-WebSocket/pull/1465) - reconnectBlocking overload that supports a timeout
+* [Issue 1496](https://github.com/TooTallNate/Java-WebSocket/issues/1496) - PerMessageDeflateExtension *_no_context_takeover negotiation is faulty ([PR 1498](https://github.com/TooTallNate/Java-WebSocket/pull/1498))
+* [PR 1498](https://github.com/TooTallNate/Java-WebSocket/pull/1498) - Add new RFC 7692-compliant Per-Message Deflate extension implementation
+* [PR 1473](https://github.com/TooTallNate/Java-WebSocket/pull/1473) - Allow subclasses to override executeConnectionLostDetection
+
+#### Build and Tests
+
+* [Issue 1457](https://github.com/TooTallNate/Java-WebSocket/issues/1457) - Gradle does not pick up the JUnit dependency ([PR 1458](https://github.com/TooTallNate/Java-WebSocket/pull/1458))
+* [PR 1450](https://github.com/TooTallNate/Java-WebSocket/pull/1450) - Update all dependencies and update to JUnit 5, build for Java 1.8
+* [PR 1458](https://github.com/TooTallNate/Java-WebSocket/pull/1458) - Fix JUnit 5 config for Gradle
+* [PR 1514](https://github.com/TooTallNate/Java-WebSocket/pull/1514) - Bump actions/cache from v1 to v4
+* [PR 1516](https://github.com/TooTallNate/Java-WebSocket/pull/1516) - Wait for the real handshake outcome in Issue997Test
+* [PR 1517](https://github.com/TooTallNate/Java-WebSocket/pull/1517) - Remove the SonarQube workflow
+* [PR 1518](https://github.com/TooTallNate/Java-WebSocket/pull/1518) - Fix races in Issue847Test and ConnectBlockingTest
+
+#### Refactorings
+
+* [PR 1362](https://github.com/TooTallNate/Java-WebSocket/pull/1362) - Inner class could be made static
+
+#### Documentation
+
+* [PR 1448](https://github.com/TooTallNate/Java-WebSocket/pull/1448) - Remove outdated build info badge
+
+In this release 6 issues and 16 pull requests were closed.
+
+###############################################################################
 ## Version Release 1.6.0 (2024/12/15)
 
 #### Breaking Changes
