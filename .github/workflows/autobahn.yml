@@ -1,0 +1,27 @@
+name: Autobahn Testsuite
+
+on: [push, pull_request]
+
+jobs:
+  Autobahn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [server, client]
+    steps:
+      - uses: actions/checkout@v3
+      - name: Set up JDK 17
+        uses: actions/setup-java@v3
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Autobahn ${{ matrix.side }}
+        run: bash .github/autobahn/run.sh ${{ matrix.side }}
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autobahn-${{ matrix.side }}
+          path: target/autobahn/reports

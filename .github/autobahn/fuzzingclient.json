@@ -1,0 +1,5 @@
+{
+  "outdir": "./reports/servers",
+  "servers": [{"agent": "Java-WebSocket", "url": "ws://127.0.0.1:9003"}],
+  "cases": ["*"]
+}
