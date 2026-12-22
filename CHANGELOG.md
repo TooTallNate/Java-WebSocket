@@ -12,6 +12,7 @@
 
 * [Issue 1512](https://github.com/TooTallNate/Java-WebSocket/issues/1512) - Draft_6455 corrupts payloads from sliced buffers and rejects direct/read-only input ([PR 1513](https://github.com/TooTallNate/Java-WebSocket/pull/1513))
 * [Issue 1507](https://github.com/TooTallNate/Java-WebSocket/issues/1507) - Default maxFrameSize allows declared-length pre-allocation and OOM crash of the server ([PR 1509](https://github.com/TooTallNate/Java-WebSocket/pull/1509))
+* [Issue 1481](https://github.com/TooTallNate/Java-WebSocket/issues/1481) - WebSocketServer crashes when overridden methods throw exceptions ([PR 1494](https://github.com/TooTallNate/Java-WebSocket/pull/1494))
 * [Issue 1460](https://github.com/TooTallNate/Java-WebSocket/issues/1460) - Unhandled Throwable in WebSocketClient ([PR 1510](https://github.com/TooTallNate/Java-WebSocket/pull/1510))
 * [PR 1519](https://github.com/TooTallNate/Java-WebSocket/pull/1519) - Memory usage issues and stricter input checks
 * [PR 1513](https://github.com/TooTallNate/Java-WebSocket/pull/1513) - Decode frames from sliced, direct and read-only buffers
@@ -45,7 +46,7 @@
 
 * [PR 1448](https://github.com/TooTallNate/Java-WebSocket/pull/1448) - Remove outdated build info badge
 
-In this release 6 issues and 16 pull requests were closed.
+In this release 7 issues and 16 pull requests were closed.
 
 ###############################################################################
 ## Version Release 1.6.0 (2024/12/15)
