@@ -30,10 +30,9 @@ import java.nio.channels.ByteChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
-import org.java_websocket.SSLSocketChannel2;
+import org.java_websocket.SSLEngineChannel;
 
 /**
  * WebSocketFactory that can be configured to only support specific protocols and cipher suites.
@@ -62,7 +61,7 @@ public class CustomSSLWebSocketServerFactory extends DefaultSSLWebSocketServerFa
    */
   public CustomSSLWebSocketServerFactory(SSLContext sslContext, String[] enabledProtocols,
       String[] enabledCiphersuites) {
-    this(sslContext, Executors.newSingleThreadScheduledExecutor(), enabledProtocols,
+    this(sslContext, createExecutor(), enabledProtocols,
         enabledCiphersuites);
   }
 
@@ -94,7 +93,7 @@ public class CustomSSLWebSocketServerFactory extends DefaultSSLWebSocketServerFa
       e.setEnabledCipherSuites(enabledCiphersuites);
     }
     e.setUseClientMode(false);
-    return new SSLSocketChannel2(channel, e, exec, key);
+    return new SSLEngineChannel(channel, e, exec, key);
   }
 
 }

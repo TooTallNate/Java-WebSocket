@@ -33,24 +33,29 @@ import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.CancelledKeyException;
 import java.nio.channels.ClosedByInterruptException;
+import java.nio.channels.ClosedSelectorException;
 import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.java_websocket.AbstractWebSocket;
@@ -113,11 +118,35 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
 
   private final AtomicBoolean isclosed = new AtomicBoolean(false);
 
+  /**
+   * All close frames are queued, the I/O loops end as soon as there is nothing to do anymore
+   */
+  private volatile boolean stopping = false;
+
+  /**
+   * The {@link System#nanoTime()} of the last I/O while stopping
+   */
+  private volatile long lastActivity;
+
   protected List<WebSocketWorker> decoders;
 
-  private List<WebSocketImpl> iqueue;
+  /**
+   * The loops which do the I/O of the connections. The first one runs in the selectorthread and also
+   * accepts the connections, the others are started when there are enough connections.
+   */
+  private final List<IoLoop> ioLoops = new CopyOnWriteArrayList<>();
+
+  /**
+   * A further I/O loop is started if all existing ones have at least this number of connections
+   */
+  private static final int MIN_CONNECTIONS_PER_LOOP = 2;
+
+  /**
+   * The time in seconds a client has to complete the handshake
+   */
+  private volatile int handshakeTimeout = 60;
   private BlockingQueue<ByteBuffer> buffers;
-  private int queueinvokes = 0;
+  private final AtomicInteger queueinvokes = new AtomicInteger(0);
   private final AtomicInteger queuesize = new AtomicInteger(0);
 
   private WebSocketServerFactory wsf = new DefaultWebSocketServerFactory();
@@ -245,7 +274,6 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     this.connections = connectionscontainer;
     setTcpNoDelay(false);
     setReuseAddr(false);
-    iqueue = new LinkedList<>();
 
     decoders = new ArrayList<>(decodercount);
     buffers = new LinkedBlockingQueue<>();
@@ -304,16 +332,26 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
       socketsToClose = new ArrayList<>(connections);
     }
 
-    for (WebSocket ws : socketsToClose) {
-      ws.close(CloseFrame.GOING_AWAY, closeMessage);
-    }
+    try {
+      for (WebSocket ws : socketsToClose) {
+        ws.close(CloseFrame.GOING_AWAY, closeMessage);
+      }
 
-    wsf.close();
+      wsf.close();
+    } finally {
+      lastActivity = System.nanoTime();
+      stopping = true;
+    }
 
     synchronized (this) {
       if (selectorthread != null && selector != null) {
         selector.wakeup();
-        selectorthread.join(timeout);
+        for (IoLoop loop : ioLoops) {
+          loop.selector.wakeup();
+        }
+        if (!isIoThread()) { // it can not wait for itself
+          selectorthread.join(timeout);
+        }
       }
     }
   }
@@ -399,6 +437,30 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     return maxPendingConnections;
   }
 
+  /**
+   * Set how long a client may take from connecting until the connection is open, including the TLS
+   * handshake. Otherwise the connection is closed without calling {@link #onClose(WebSocket, int,
+   * String, boolean)}, since it never was open. Only affects connections accepted afterwards.
+   *
+   * @param handshakeTimeout the timeout in seconds, a value of 0 or lower disables it. Default is
+   *                         60 seconds
+   * @since 1.6.2
+   */
+  public void setHandshakeTimeout(int handshakeTimeout) {
+    this.handshakeTimeout = handshakeTimeout;
+  }
+
+  /**
+   * Returns the time in seconds a client has to complete the handshake.
+   *
+   * @return the timeout in seconds
+   * @see #setHandshakeTimeout(int)
+   * @since 1.6.2
+   */
+  public int getHandshakeTimeout() {
+    return handshakeTimeout;
+  }
+
   // Runnable IMPLEMENTATION /////////////////////////////////////////////////
   public void run() {
     if (!doEnsureSingleThread()) {
@@ -408,89 +470,47 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
       return;
     }
     try {
-      int shutdownCount = 5;
-      int selectTimeout = 0;
-      while (!selectorthread.isInterrupted() && shutdownCount != 0) {
-        SelectionKey key = null;
-        try {
-          if (isclosed.get()) {
-            selectTimeout = 5;
-          }
-          int keyCount = selector.select(selectTimeout);
-          if (keyCount == 0 && isclosed.get()) {
-            shutdownCount--;
-          }
-          Set<SelectionKey> keys = selector.selectedKeys();
-          Iterator<SelectionKey> i = keys.iterator();
-
-          while (i.hasNext()) {
-            key = i.next();
-
-            if (!key.isValid()) {
-              continue;
-            }
-
-            if (key.isAcceptable()) {
-              doAccept(key, i);
-              continue;
-            }
-
-            if (key.isReadable() && !doRead(key, i)) {
-              continue;
-            }
-
-            if (key.isWritable()) {
-              doWrite(key);
-            }
-          }
-          doAdditionalRead();
-        } catch (CancelledKeyException e) {
-          // an other thread may cancel the key
-        } catch (ClosedByInterruptException e) {
-          return; // do the same stuff as when InterruptedException is thrown
-        } catch (WrappedIOException ex) {
-          handleIOException(key, ex.getConnection(), ex.getIOException());
-        } catch (IOException ex) {
-          handleIOException(key, null, ex);
-        } catch (InterruptedException e) {
-          // FIXME controlled shutdown (e.g. take care of buffermanagement)
-          Thread.currentThread().interrupt();
-        }
-      }
-    } catch (RuntimeException e) {
-      // should hopefully never occur
-      handleFatal(null, e);
+      ioLoops.get(0).loop();
     } finally {
+      stopIoLoops();
       doServerShutdown();
     }
   }
 
-  /**
-   * Do an additional read
-   *
-   * @throws InterruptedException thrown by taking a buffer
-   * @throws IOException          if an error happened during read
-   */
-  private void doAdditionalRead() throws InterruptedException, IOException {
-    WebSocketImpl conn;
-    while (!iqueue.isEmpty()) {
-      conn = iqueue.remove(0);
-      WrappedByteChannel c = ((WrappedByteChannel) conn.getChannel());
-      ByteBuffer buf = takeBuffer();
-      try {
-        if (SocketChannelIOHelper.readMore(buf, conn, c)) {
-          iqueue.add(conn);
-        }
-        if (buf.hasRemaining()) {
-          conn.inQueue.put(buf);
-          queue(conn);
-        } else {
-          pushBuffer(buf);
-        }
-      } catch (IOException e) {
-        pushBuffer(buf);
-        throw e;
+  private boolean isIoThread() {
+    for (IoLoop loop : ioLoops) {
+      if (loop.thread == Thread.currentThread()) {
+        return true;
       }
+    }
+    return false;
+  }
+
+  /**
+   * Wait until the other loops are done as well, or interrupt them if this thread is interrupted
+   */
+  private void stopIoLoops() {
+    boolean interrupted = Thread.interrupted();
+    for (IoLoop loop : ioLoops.subList(1, ioLoops.size())) {
+      if (!interrupted) {
+        try {
+          loop.thread.join();
+          continue;
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+      loop.thread.interrupt();
+    }
+    if (interrupted) {
+      for (IoLoop loop : ioLoops.subList(1, ioLoops.size())) {
+        try {
+          loop.thread.join(1000); // do not wait forever for a callback of the user
+        } catch (InterruptedException e) {
+          break;
+        }
+      }
+      Thread.currentThread().interrupt();
     }
   }
 
@@ -498,12 +518,9 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
    * Execute a accept operation
    *
    * @param key the selectionkey to read off
-   * @param i   the iterator for the selection keys
-   * @throws InterruptedException thrown by taking a buffer
    * @throws IOException          if an error happened during accept
    */
-  private void doAccept(SelectionKey key, Iterator<SelectionKey> i)
-      throws IOException, InterruptedException {
+  private void doAccept(SelectionKey key) throws IOException {
     if (!onConnect(key)) {
       key.cancel();
       return;
@@ -513,82 +530,38 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
     if (channel == null) {
       return;
     }
-    channel.configureBlocking(false);
-    Socket socket = channel.socket();
-    socket.setTcpNoDelay(isTcpNoDelay());
-    socket.setKeepAlive(true);
-    WebSocketImpl w = wsf.createWebSocket(this, drafts);
-    w.setSelectionKey(channel.register(selector, SelectionKey.OP_READ, w));
-    try {
-      w.setChannel(wsf.wrapChannel(channel, w.getSelectionKey()));
-      i.remove();
-      allocateBuffers(w);
-    } catch (IOException ex) {
-      if (w.getSelectionKey() != null) {
-        w.getSelectionKey().cancel();
-      }
-
-      handleIOException(w.getSelectionKey(), null, ex);
-    }
+    nextIoLoop().add(channel);
   }
 
   /**
-   * Execute a read operation
-   *
-   * @param key the selectionkey to read off
-   * @param i   the iterator for the selection keys
-   * @return true, if the read was successful, or false if there was an error
-   * @throws InterruptedException thrown by taking a buffer
-   * @throws IOException          if an error happened during read
+   * Use the loop with the fewest connections, start a further one if all of them are in use
    */
-  private boolean doRead(SelectionKey key, Iterator<SelectionKey> i)
-      throws InterruptedException, WrappedIOException {
-    WebSocketImpl conn = (WebSocketImpl) key.attachment();
-    ByteBuffer buf = takeBuffer();
-    if (conn.getChannel() == null) {
-      key.cancel();
-
-      handleIOException(key, conn, new IOException());
-      return false;
-    }
-    try {
-      if (SocketChannelIOHelper.read(buf, conn, conn.getChannel())) {
-        if (buf.hasRemaining()) {
-          conn.inQueue.put(buf);
-          queue(conn);
-          i.remove();
-          if (conn.getChannel() instanceof WrappedByteChannel && ((WrappedByteChannel) conn
-              .getChannel()).isNeedRead()) {
-            iqueue.add(conn);
-          }
-        } else {
-          pushBuffer(buf);
-        }
-      } else {
-        pushBuffer(buf);
+  private IoLoop nextIoLoop() {
+    // Half of the processors is left for the workers, which decode the frames and run the callbacks
+    int max = Math.max(1, Math.min(decoders.size(), AVAILABLE_PROCESSORS / 2));
+    IoLoop idlest = ioLoops.get(0);
+    for (IoLoop loop : ioLoops) {
+      if (loop.getConnectionCount() < idlest.getConnectionCount()) {
+        idlest = loop;
       }
-    } catch (IOException e) {
-      pushBuffer(buf);
-      throw new WrappedIOException(conn, e);
     }
-    return true;
-  }
-
-  /**
-   * Execute a write operation
-   *
-   * @param key the selectionkey to write on
-   * @throws IOException if an error happened during batch
-   */
-  private void doWrite(SelectionKey key) throws WrappedIOException {
-    WebSocketImpl conn = (WebSocketImpl) key.attachment();
+    if (idlest.getConnectionCount() < MIN_CONNECTIONS_PER_LOOP || ioLoops.size() >= max) {
+      return idlest;
+    }
+    IoLoop loop;
     try {
-      if (SocketChannelIOHelper.batch(conn, conn.getChannel()) && key.isValid()) {
-        key.interestOps(SelectionKey.OP_READ);
-      }
+      loop = new IoLoop(Selector.open());
     } catch (IOException e) {
-      throw new WrappedIOException(conn, e);
+      log.warn("No further selector available, using the existing ones", e);
+      return idlest;
     }
+    Thread thread = new Thread(loop);
+    thread.setName("WebSocketSelector-" + thread.getId());
+    thread.setDaemon(isDaemon());
+    loop.thread = thread;
+    ioLoops.add(loop);
+    thread.start();
+    return loop;
   }
 
   /**
@@ -617,6 +590,9 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
       }
       selector = Selector.open();
       server.register(selector, server.validOps());
+      IoLoop loop = new IoLoop(selector);
+      loop.thread = selectorthread;
+      ioLoops.add(loop);
       startConnectionLostTimer();
       for (WebSocketWorker ex : decoders) {
         ex.start();
@@ -704,8 +680,8 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
 
   protected void queue(WebSocketImpl ws) throws InterruptedException {
     if (ws.getWorkerThread() == null) {
-      ws.setWorkerThread(decoders.get(queueinvokes % decoders.size()));
-      queueinvokes++;
+      ws.setWorkerThread(decoders
+          .get((queueinvokes.getAndIncrement() & Integer.MAX_VALUE) % decoders.size()));
     }
     ws.getWorkerThread().put(ws);
   }
@@ -719,6 +695,17 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
       return;
     }
     buffers.put(buf);
+  }
+
+  private void handshakeDone(WebSocket conn) {
+    for (IoLoop loop : ioLoops) {
+      loop.pendingHandshakes.remove(conn);
+    }
+  }
+
+  private void wakeup(WebSocket conn) {
+    SelectionKey key = ((WebSocketImpl) conn).getSelectionKey();
+    (key != null ? key.selector() : selector).wakeup();
   }
 
   private void handleIOException(SelectionKey key, WebSocket conn, IOException ex) {
@@ -788,6 +775,7 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
 
   @Override
   public final void onWebsocketOpen(WebSocket conn, Handshakedata handshake) {
+    handshakeDone(conn);
     if (addConnection(conn)) {
       try {
         onOpen(conn, (ClientHandshake) handshake);
@@ -804,7 +792,8 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
 
   @Override
   public final void onWebsocketClose(WebSocket conn, int code, String reason, boolean remote) {
-    selector.wakeup();
+    handshakeDone(conn);
+    wakeup(conn);
     try {
       if (removeConnection(conn)) {
         try {
@@ -887,12 +876,15 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
   public final void onWriteDemand(WebSocket w) {
     WebSocketImpl conn = (WebSocketImpl) w;
     try {
+      if (conn.getSelectionKey().interestOps() == (SelectionKey.OP_READ | SelectionKey.OP_WRITE)) {
+        return; // requested already, doWrite checks the queue again after it revoked the request
+      }
       conn.getSelectionKey().interestOps(SelectionKey.OP_READ | SelectionKey.OP_WRITE);
-    } catch (CancelledKeyException e) {
+    } catch (CancelledKeyException | ClosedSelectorException e) {
       // the thread which cancels key is responsible for possible cleanup
       conn.outQueue.clear();
     }
-    selector.wakeup();
+    wakeup(conn);
   }
 
   @Override
@@ -1206,6 +1198,309 @@ public abstract class WebSocketServer extends AbstractWebSocket implements Runna
         log.error("Error while reading from remote connection", e);
       } finally {
         pushBuffer(buf);
+      }
+    }
+  }
+
+  /**
+   * Does the I/O, including the encryption, of some of the connections
+   */
+  private class IoLoop implements Runnable {
+
+    private final Selector selector;
+
+    private volatile Thread thread;
+
+    /**
+     * Accepted by the selectorthread, but not yet registered at the selector
+     */
+    private final Queue<SocketChannel> accepted = new ConcurrentLinkedQueue<>();
+
+    /**
+     * The connections for which the channel has buffered data to read
+     */
+    private final Queue<WebSocketImpl> iqueue = new ArrayDeque<>();
+
+    /**
+     * The accepted connections which are not open yet, with the {@link System#nanoTime()} at which
+     * they get closed
+     */
+    private final Map<WebSocket, Long> pendingHandshakes = new ConcurrentHashMap<>();
+
+    IoLoop(Selector selector) {
+      this.selector = selector;
+    }
+
+    /**
+     * Only an estimation, since other threads change it
+     */
+    int getConnectionCount() {
+      int keys = selector.keys().size() + accepted.size();
+      return thread == selectorthread ? keys - 1 : keys; // do not count the server socket
+    }
+
+    void add(SocketChannel channel) {
+      accepted.add(channel);
+      selector.wakeup();
+    }
+
+    /**
+     * Only used for the additional threads
+     */
+    @Override
+    public void run() {
+      try {
+        loop();
+      } finally {
+        closeAccepted();
+        try {
+          selector.close();
+        } catch (IOException e) {
+          log.error("IOException during selector.close", e);
+        }
+      }
+    }
+
+    private void closeAccepted() {
+      SocketChannel channel;
+      while ((channel = accepted.poll()) != null) {
+        closeQuietly(channel);
+      }
+    }
+
+    private void closeQuietly(SocketChannel channel) {
+      try {
+        channel.close();
+      } catch (IOException e) {
+        log.trace("Exception during channel.close", e);
+      }
+    }
+
+    void loop() {
+      try {
+        while (!thread.isInterrupted() && !isShutdownDone()) {
+          SelectionKey key = null;
+          try {
+            registerAccepted();
+            long selectTimeout = closeExpiredHandshakes();
+            if (stopping) {
+              selectTimeout = 5;
+            }
+            if (selector.select(selectTimeout) > 0 && stopping) {
+              lastActivity = System.nanoTime();
+            }
+            Iterator<SelectionKey> i = selector.selectedKeys().iterator();
+
+            while (i.hasNext()) {
+              key = i.next();
+              i.remove();
+
+              if (!key.isValid()) {
+                continue;
+              }
+
+              if (key.isAcceptable()) {
+                doAccept(key);
+                continue;
+              }
+
+              if (key.isReadable() && !doRead(key)) {
+                continue;
+              }
+
+              if (key.isWritable()) {
+                doWrite(key);
+              }
+            }
+            doAdditionalRead();
+          } catch (CancelledKeyException e) {
+            // an other thread may cancel the key
+          } catch (ClosedByInterruptException e) {
+            return; // do the same stuff as when InterruptedException is thrown
+          } catch (WrappedIOException ex) {
+            handleIOException(key, ex.getConnection(), ex.getIOException());
+          } catch (IOException ex) {
+            handleIOException(key, null, ex);
+          } catch (InterruptedException e) {
+            // FIXME controlled shutdown (e.g. take care of buffermanagement)
+            Thread.currentThread().interrupt();
+          }
+        }
+      } catch (RuntimeException e) {
+        // should hopefully never occur
+        handleFatal(null, e);
+      } finally {
+        closeConnections();
+      }
+    }
+
+    private boolean isShutdownDone() {
+      return stopping && System.nanoTime() - lastActivity > TimeUnit.MILLISECONDS.toNanos(25);
+    }
+
+    /**
+     * Close the connections which did not complete the close handshake in time
+     */
+    private void closeConnections() {
+      for (SelectionKey key : new ArrayList<>(selector.keys())) {
+        if (key.attachment() instanceof WebSocketImpl) {
+          ((WebSocketImpl) key.attachment()).eot();
+        }
+      }
+    }
+
+    private void registerAccepted() throws InterruptedException {
+      SocketChannel channel;
+      while ((channel = accepted.poll()) != null) {
+        try {
+          register(channel);
+        } catch (ClosedByInterruptException e) {
+          Thread.currentThread().interrupt();
+          return;
+        } catch (IOException e) {
+          // e.g. the client is gone already, this must not affect the others
+          log.trace("Accepted connection could not be used", e);
+          closeQuietly(channel);
+        }
+      }
+    }
+
+    private void register(SocketChannel channel) throws IOException, InterruptedException {
+      channel.configureBlocking(false);
+      Socket socket = channel.socket();
+      socket.setTcpNoDelay(isTcpNoDelay());
+      socket.setKeepAlive(true);
+      WebSocketImpl w = wsf.createWebSocket(WebSocketServer.this, drafts);
+      w.setSelectionKey(channel.register(selector, SelectionKey.OP_READ, w));
+      try {
+        w.setChannel(wsf.wrapChannel(channel, w.getSelectionKey()));
+        allocateBuffers(w);
+        int timeout = handshakeTimeout;
+        if (timeout > 0) {
+          pendingHandshakes.put(w, System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout));
+        }
+      } catch (IOException ex) {
+        if (w.getSelectionKey() != null) {
+          w.getSelectionKey().cancel();
+        }
+
+        handleIOException(w.getSelectionKey(), null, ex);
+      }
+    }
+
+    /**
+     * Close all connections which did not complete the handshake in time
+     *
+     * @return the milliseconds until the next connection expires, 0 if there is none
+     */
+    private long closeExpiredHandshakes() {
+      // ponytail: scans all pending handshakes per select, use a queue ordered by time if this shows up
+      long now = System.nanoTime();
+      long next = Long.MAX_VALUE;
+      for (Map.Entry<WebSocket, Long> entry : pendingHandshakes.entrySet()) {
+        long remaining = entry.getValue() - now;
+        if (remaining > 0) {
+          next = Math.min(next, remaining);
+        } else if (pendingHandshakes.remove(entry.getKey()) != null) {
+          log.trace("Handshake timed out: {}", entry.getKey());
+          entry.getKey().closeConnection(CloseFrame.NEVER_CONNECTED, "handshake timed out");
+        }
+      }
+      return next == Long.MAX_VALUE ? 0 : TimeUnit.NANOSECONDS.toMillis(next) + 1;
+    }
+
+    /**
+     * Do an additional read
+     *
+     * @throws InterruptedException thrown by taking a buffer
+     */
+    private void doAdditionalRead() throws InterruptedException {
+      WebSocketImpl conn;
+      while (!iqueue.isEmpty()) {
+        conn = iqueue.remove();
+        WrappedByteChannel c = ((WrappedByteChannel) conn.getChannel());
+        ByteBuffer buf = takeBuffer();
+        try {
+          if (SocketChannelIOHelper.readMore(buf, conn, c)) {
+            iqueue.add(conn);
+          }
+          if (buf.hasRemaining()) {
+            conn.inQueue.put(buf);
+            queue(conn);
+          } else {
+            pushBuffer(buf);
+          }
+        } catch (IOException e) {
+          pushBuffer(buf);
+          // only this connection is affected, not the one whose key was selected last
+          handleIOException(conn.getSelectionKey(), conn, e);
+        }
+      }
+    }
+
+    /**
+     * Execute a read operation
+     *
+     * @param key the selectionkey to read off
+     * @return true, if the read was successful, or false if there was an error
+     * @throws InterruptedException thrown by taking a buffer
+     * @throws IOException          if an error happened during read
+     */
+    private boolean doRead(SelectionKey key) throws InterruptedException, WrappedIOException {
+      WebSocketImpl conn = (WebSocketImpl) key.attachment();
+      ByteBuffer buf = takeBuffer();
+      if (conn.getChannel() == null) {
+        key.cancel();
+
+        handleIOException(key, conn, new IOException());
+        return false;
+      }
+      try {
+        if (SocketChannelIOHelper.read(buf, conn, conn.getChannel())) {
+          if (buf.hasRemaining()) {
+            conn.inQueue.put(buf);
+            queue(conn);
+            if (conn.getChannel() instanceof WrappedByteChannel && ((WrappedByteChannel) conn
+                .getChannel()).isNeedRead()) {
+              iqueue.add(conn);
+            }
+          } else {
+            pushBuffer(buf);
+          }
+        } else {
+          pushBuffer(buf);
+        }
+      } catch (IOException e) {
+        pushBuffer(buf);
+        throw new WrappedIOException(conn, e);
+      }
+      return true;
+    }
+
+    /**
+     * Execute a write operation
+     *
+     * @param key the selectionkey to write on
+     * @throws IOException if an error happened during batch
+     */
+    private void doWrite(SelectionKey key) throws WrappedIOException {
+      WebSocketImpl conn = (WebSocketImpl) key.attachment();
+      try {
+        if (SocketChannelIOHelper.batch(conn, conn.getChannel()) && key.isValid()) {
+          key.interestOps(SelectionKey.OP_READ);
+          // Another thread may have requested a write before the line above revoked it
+          if (!conn.outQueue.isEmpty() || (conn.getChannel() instanceof WrappedByteChannel
+              && ((WrappedByteChannel) conn.getChannel()).isNeedWrite())) {
+            key.interestOps(SelectionKey.OP_READ | SelectionKey.OP_WRITE);
+          }
+        }
+        // The end of a TLS handshake may have been received together with the first data
+        if (conn.getChannel() instanceof WrappedByteChannel && ((WrappedByteChannel) conn
+            .getChannel()).isNeedRead()) {
+          iqueue.add(conn);
+        }
+      } catch (IOException e) {
+        throw new WrappedIOException(conn, e);
       }
     }
   }
