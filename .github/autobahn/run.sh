@@ -10,7 +10,7 @@ cp="target/classes:target/test-classes:$(cat target/classpath.txt)"
 mkdir -p "$work"
 cp .github/autobahn/fuzzing*.json "$work"
 docker pull -q $image
-wstest=(docker run --rm --network host -v "$work:/work" -w /work)
+wstest=(docker run --rm --user "$(id -u):$(id -g)" --network host -v "$work:/work" -w /work)
 
 wait_for_port() {
   for _ in $(seq 30); do
