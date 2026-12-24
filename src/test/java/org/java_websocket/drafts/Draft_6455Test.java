@@ -31,12 +31,14 @@ import java.util.Collections;
 import java.util.List;
 import org.java_websocket.enums.CloseHandshakeType;
 import org.java_websocket.enums.HandshakeState;
+import org.java_websocket.enums.Role;
 import org.java_websocket.exceptions.InvalidFrameException;
 import org.java_websocket.exceptions.InvalidHandshakeException;
 import org.java_websocket.exceptions.LimitExceededException;
 import org.java_websocket.extensions.DefaultExtension;
 import org.java_websocket.extensions.IExtension;
 import org.java_websocket.framing.BinaryFrame;
+import org.java_websocket.framing.CloseFrame;
 import org.java_websocket.framing.ContinuousFrame;
 import org.java_websocket.framing.Framedata;
 import org.java_websocket.framing.TextFrame;
@@ -608,6 +610,59 @@ public class Draft_6455Test {
     }
   }
 
+
+  private static ByteBuffer textFrame(boolean masked) {
+    // FIN + text, payload "Hi"; masking key 01 02 03 04
+    if (masked) {
+      return ByteBuffer.wrap(new byte[]{(byte) 0x81, (byte) 0x82, 1, 2, 3, 4, 'H' ^ 1, 'i' ^ 2});
+    }
+    return ByteBuffer.wrap(new byte[]{(byte) 0x81, 0x02, 'H', 'i'});
+  }
+
+  @Test
+  public void translateFrameServerRejectsUnmaskedFrame() throws Exception {
+    // RFC 6455 5.1: a server MUST close the connection upon receiving an unmasked frame
+    Draft_6455 draft_6455 = new Draft_6455();
+    draft_6455.setParseMode(Role.SERVER);
+    InvalidFrameException e = assertThrows(InvalidFrameException.class,
+        () -> draft_6455.translateFrame(textFrame(false)));
+    assertEquals(CloseFrame.PROTOCOL_ERROR, e.getCloseCode());
+  }
+
+  @Test
+  public void translateFrameServerAcceptsMaskedFrame() throws Exception {
+    Draft_6455 draft_6455 = new Draft_6455();
+    draft_6455.setParseMode(Role.SERVER);
+    List<Framedata> frames = draft_6455.translateFrame(textFrame(true));
+    assertEquals(1, frames.size());
+    assertEquals("Hi", Charsetfunctions.stringUtf8(frames.get(0).getPayloadData()));
+  }
+
+  @Test
+  public void translateFrameClientRejectsMaskedFrame() throws Exception {
+    // RFC 6455 5.1: a client MUST close the connection if it detects a masked frame
+    Draft_6455 draft_6455 = new Draft_6455();
+    draft_6455.setParseMode(Role.CLIENT);
+    InvalidFrameException e = assertThrows(InvalidFrameException.class,
+        () -> draft_6455.translateFrame(textFrame(true)));
+    assertEquals(CloseFrame.PROTOCOL_ERROR, e.getCloseCode());
+  }
+
+  @Test
+  public void translateFrameClientAcceptsUnmaskedFrame() throws Exception {
+    Draft_6455 draft_6455 = new Draft_6455();
+    draft_6455.setParseMode(Role.CLIENT);
+    List<Framedata> frames = draft_6455.translateFrame(textFrame(false));
+    assertEquals(1, frames.size());
+    assertEquals("Hi", Charsetfunctions.stringUtf8(frames.get(0).getPayloadData()));
+  }
+
+  @Test
+  public void translateFrameWithoutRoleAcceptsBothMaskings() throws Exception {
+    Draft_6455 draft_6455 = new Draft_6455();
+    assertEquals(1, draft_6455.translateFrame(textFrame(true)).size());
+    assertEquals(1, draft_6455.translateFrame(textFrame(false)).size());
+  }
 
   @Test
   public void createFramesBinary() throws Exception {

@@ -560,6 +560,13 @@ public class Draft_6455 extends Draft {
     boolean rsv3 = (b1 & 0x10) != 0;
     byte b2 = buffer.get(/*1*/);
     boolean mask = (b2 & -128) != 0;
+    // RFC 6455 5.1: frames from a client are masked, frames from a server are not
+    if (role == Role.SERVER && !mask) {
+      throw new InvalidFrameException("unmasked client-to-server frame");
+    }
+    if (role == Role.CLIENT && mask) {
+      throw new InvalidFrameException("masked server-to-client frame");
+    }
     int payloadlength = (byte) (b2 & ~(byte) 128);
     Opcode optcode = toOpcode((byte) (b1 & 15));
 
