@@ -536,9 +536,8 @@ public class Draft_6455 extends Draft {
         buf.put((byte) (mes.get() ^ maskkey.get(i % 4)));
       }
     } else {
-      buf.put(mes);
-      //Reset the position of the bytebuffer e.g. for additional use
-      mes.flip();
+      //Keep the position of the bytebuffer e.g. for additional use
+      buf.put(mes.duplicate());
     }
     assert (buf.remaining() == 0) : buf.remaining();
     buf.flip();

@@ -33,10 +33,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import org.java_websocket.enums.Opcode;
+import org.java_websocket.enums.Role;
 import org.java_websocket.framing.Framedata;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class Draft6455BufferTest {
 
@@ -143,5 +145,20 @@ class Draft6455BufferTest {
 
     assertEquals(1, frames.size());
     assertFrame(frames.get(0), expected);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 4, 126, 65536})
+  void encodeSameFrameTwice(int length) {
+    byte[] expected = payload(length);
+    ByteBuffer payload = input(expected, 0, length, false, false);
+    int position = payload.position();
+    Draft_6455 draft = new Draft_6455();
+    draft.setParseMode(Role.SERVER);
+    Framedata frame = draft.createFrames(payload, false).get(0);
+
+    assertEquals(ByteBuffer.wrap(wire(expected, false)), draft.createBinaryFrame(frame));
+    assertEquals(ByteBuffer.wrap(wire(expected, false)), draft.createBinaryFrame(frame));
+    assertEquals(position, payload.position());
   }
 }
