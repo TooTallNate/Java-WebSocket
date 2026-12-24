@@ -652,6 +652,11 @@ public class Draft_6455 extends Draft {
       sizebytes[1] = buffer.get(/*1 + 1*/);
       sizebytes[2] = buffer.get(/*1 + 2*/);
       payloadlength = new BigInteger(sizebytes).intValue();
+      if (payloadlength <= 125) {
+        // RFC 6455 section 5.2: the minimal number of bytes must be used
+        // to encode the payload length.
+        throw new InvalidFrameException("Payload length not minimally encoded");
+      }
     } else {
       realpacketsize += 8; // additional length bytes
       translateSingleFrameCheckPacketSize(maxpacketsize, realpacketsize);
@@ -660,6 +665,9 @@ public class Draft_6455 extends Draft {
         bytes[i] = buffer.get(/*1 + i*/);
       }
       long length = new BigInteger(bytes).longValue();
+      if (length >= 0 && length <= 65535) {
+        throw new InvalidFrameException("Payload length not minimally encoded");
+      }
       translateSingleFrameCheckLengthLimit(length);
       payloadlength = (int) length;
     }
