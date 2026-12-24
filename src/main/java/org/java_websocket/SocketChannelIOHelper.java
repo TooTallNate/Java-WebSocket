@@ -28,9 +28,15 @@ package org.java_websocket;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ByteChannel;
+import java.nio.channels.GatheringByteChannel;
 import org.java_websocket.enums.Role;
 
 public class SocketChannelIOHelper {
+
+  /**
+   * How many buffers of the outQueue are written at once
+   */
+  private static final int MAX_BATCH = 64;
 
   private SocketChannelIOHelper() {
     throw new IllegalStateException("Utility class");
@@ -84,14 +90,16 @@ public class SocketChannelIOHelper {
       return false;
     }
     ByteBuffer buffer = ws.outQueue.peek();
-    WrappedByteChannel c = null;
+    WrappedByteChannel c = sockchannel instanceof WrappedByteChannel
+        ? (WrappedByteChannel) sockchannel : null;
 
     if (buffer == null) {
-      if (sockchannel instanceof WrappedByteChannel) {
-        c = (WrappedByteChannel) sockchannel;
-        if (c.isNeedWrite()) {
-          c.writeMore();
-        }
+      if (c != null && c.isNeedWrite()) {
+        c.writeMore();
+      }
+    } else if (sockchannel instanceof GatheringByteChannel) {
+      if (!writeQueue(ws, (GatheringByteChannel) sockchannel)) {
+        return false;
       }
     } else {
       do {
@@ -107,10 +115,42 @@ public class SocketChannelIOHelper {
       } while (buffer != null);
     }
 
+    if (c != null && c.isNeedWrite()) {
+      return false; // the channel still buffers data, do not close it yet
+    }
     if (ws.outQueue.isEmpty() && ws.isFlushAndClose() && ws.getDraft() != null
         && ws.getDraft().getRole() != null && ws.getDraft().getRole() == Role.SERVER) {
       ws.closeConnection();
     }
-    return c == null || !((WrappedByteChannel) sockchannel).isNeedWrite();
+    return true;
+  }
+
+  /**
+   * Writes many small messages with a few calls
+   *
+   * @return false if the channel did not accept everything
+   */
+  private static boolean writeQueue(WebSocketImpl ws, GatheringByteChannel channel)
+      throws IOException {
+    ByteBuffer[] buffers = new ByteBuffer[Math.min(MAX_BATCH, Math.max(1, ws.outQueue.size()))];
+    while (true) {
+      int count = 0;
+      for (ByteBuffer buffer : ws.outQueue) {
+        buffers[count++] = buffer;
+        if (count == buffers.length) {
+          break;
+        }
+      }
+      if (count == 0) {
+        return true;
+      }
+      channel.write(buffers, 0, count);
+      for (int i = 0; i < count; i++) {
+        if (buffers[i].hasRemaining()) {
+          return false;
+        }
+        ws.outQueue.poll(); // Buffer finished. Remove it.
+      }
+    }
   }
 }

@@ -52,10 +52,11 @@ public class ByteBufferUtils {
     int fremain = source.remaining();
     int toremain = dest.remaining();
     if (fremain > toremain) {
-      int limit = Math.min(fremain, toremain);
-      source.limit(limit);
+      int limit = source.limit();
+      source.limit(source.position() + toremain);
       dest.put(source);
-      return limit;
+      source.limit(limit);
+      return toremain;
     } else {
       dest.put(source);
       return fremain;

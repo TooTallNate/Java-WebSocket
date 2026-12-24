@@ -29,14 +29,14 @@ import java.io.IOException;
 import java.nio.channels.ByteChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
-import org.java_websocket.SSLSocketChannel2;
+import org.java_websocket.SSLEngineChannel;
 import org.java_websocket.WebSocketAdapter;
 import org.java_websocket.WebSocketImpl;
 import org.java_websocket.WebSocketServerFactory;
@@ -48,7 +48,7 @@ public class DefaultSSLWebSocketServerFactory implements WebSocketServerFactory 
   protected ExecutorService exec;
 
   public DefaultSSLWebSocketServerFactory(SSLContext sslContext) {
-    this(sslContext, Executors.newSingleThreadScheduledExecutor());
+    this(sslContext, createExecutor());
   }
 
   public DefaultSSLWebSocketServerFactory(SSLContext sslContext, ExecutorService exec) {
@@ -59,20 +59,23 @@ public class DefaultSSLWebSocketServerFactory implements WebSocketServerFactory 
     this.exec = exec;
   }
 
+  /**
+   * The handshakes are the most expensive part of TLS, so use all processors for them. The threads
+   * end when there is nothing to do.
+   */
+  static ExecutorService createExecutor() {
+    int threads = Runtime.getRuntime().availableProcessors();
+    ThreadPoolExecutor executor = new ThreadPoolExecutor(threads, threads, 10, TimeUnit.SECONDS,
+        new LinkedBlockingQueue<Runnable>());
+    executor.allowCoreThreadTimeOut(true);
+    return executor;
+  }
+
   @Override
   public ByteChannel wrapChannel(SocketChannel channel, SelectionKey key) throws IOException {
     SSLEngine e = sslcontext.createSSLEngine();
-    /*
-     * See https://github.com/TooTallNate/Java-WebSocket/issues/466
-     *
-     * We remove TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 from the enabled ciphers since it is just available when you patch your java installation directly.
-     * E.g. firefox requests this cipher and this causes some dcs/instable connections
-     */
-    List<String> ciphers = new ArrayList<>(Arrays.asList(e.getEnabledCipherSuites()));
-    ciphers.remove("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
-    e.setEnabledCipherSuites(ciphers.toArray(new String[ciphers.size()]));
     e.setUseClientMode(false);
-    return new SSLSocketChannel2(channel, e, exec, key);
+    return new SSLEngineChannel(channel, e, exec, key);
   }
 
   @Override
