@@ -37,6 +37,7 @@ import org.java_websocket.exceptions.InvalidHandshakeException;
 import org.java_websocket.exceptions.LimitExceededException;
 import org.java_websocket.extensions.DefaultExtension;
 import org.java_websocket.extensions.IExtension;
+import org.java_websocket.extensions.permessage_deflate.PerMessageDeflateExtension;
 import org.java_websocket.framing.BinaryFrame;
 import org.java_websocket.framing.CloseFrame;
 import org.java_websocket.framing.ContinuousFrame;
@@ -467,6 +468,53 @@ public class Draft_6455Test {
     protocols.add(new Protocol("3chat"));
     draft_6455 = new Draft_6455(Collections.emptyList(), protocols);
     assertEquals(HandshakeState.NOT_MATCHED, draft_6455.acceptHandshakeAsClient(request, response));
+  }
+
+  @Test
+  public void acceptHandshakeAsClientRejectsUnofferedExtension() throws Exception {
+    HandshakeImpl1Client request = new HandshakeImpl1Client();
+    request.put("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+    HandshakeImpl1Server response = new HandshakeImpl1Server();
+    response.put("Upgrade", "websocket");
+    response.put("Connection", "Upgrade");
+    response.put("Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    // control: no extension offered, none in the response
+    assertEquals(HandshakeState.MATCHED,
+        new Draft_6455().acceptHandshakeAsClient(request, response));
+    // RFC 6455 4.1: an extension the client did not offer fails the connection
+    response.put("Sec-WebSocket-Extensions", "permessage-deflate");
+    assertEquals(HandshakeState.NOT_MATCHED,
+        new Draft_6455().acceptHandshakeAsClient(request, response));
+    response.put("Sec-WebSocket-Extensions", "x-unknown");
+    assertEquals(HandshakeState.NOT_MATCHED,
+        new Draft_6455().acceptHandshakeAsClient(request, response));
+  }
+
+  @Test
+  public void acceptHandshakeAsClientWithOfferedExtension() throws Exception {
+    HandshakeImpl1Client request = new HandshakeImpl1Client();
+    request.put("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+    request.put("Sec-WebSocket-Extensions", "permessage-deflate");
+    HandshakeImpl1Server response = new HandshakeImpl1Server();
+    response.put("Upgrade", "websocket");
+    response.put("Connection", "Upgrade");
+    response.put("Sec-WebSocket-Accept", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    // control: the server may decline the offer
+    Draft_6455 draft = new Draft_6455(new PerMessageDeflateExtension());
+    assertEquals(HandshakeState.MATCHED, draft.acceptHandshakeAsClient(request, response));
+    assertEquals(DefaultExtension.class, draft.getExtension().getClass());
+    // control: the server accepts the offer
+    response.put("Sec-WebSocket-Extensions", "permessage-deflate");
+    draft = new Draft_6455(new PerMessageDeflateExtension());
+    assertEquals(HandshakeState.MATCHED, draft.acceptHandshakeAsClient(request, response));
+    assertEquals(PerMessageDeflateExtension.class, draft.getExtension().getClass());
+    // RFC 7692 5: a response the offered extension rejects fails the connection
+    response.put("Sec-WebSocket-Extensions", "permessage-deflate; x-unknown");
+    draft = new Draft_6455(new PerMessageDeflateExtension());
+    assertEquals(HandshakeState.NOT_MATCHED, draft.acceptHandshakeAsClient(request, response));
+    response.put("Sec-WebSocket-Extensions", "x-unknown");
+    draft = new Draft_6455(new PerMessageDeflateExtension());
+    assertEquals(HandshakeState.NOT_MATCHED, draft.acceptHandshakeAsClient(request, response));
   }
 
   @Test

@@ -337,6 +337,12 @@ public class Draft_6455 extends Draft {
     HandshakeState extensionState = HandshakeState.NOT_MATCHED;
     String requestedExtension = response.getFieldValue(SEC_WEB_SOCKET_EXTENSIONS);
     for (IExtension knownExtension : knownExtensions) {
+      // RFC 6455 4.1: the DefaultExtension offers no extension, so it only matches a response
+      // without one. Any extension in the response must be accepted by an offered extension.
+      if (knownExtension.getClass().equals(DefaultExtension.class)
+          && !requestedExtension.trim().isEmpty()) {
+        continue;
+      }
       if (knownExtension.acceptProvidedExtensionAsClient(requestedExtension)) {
         negotiatedExtension = knownExtension;
         extensionState = HandshakeState.MATCHED;
