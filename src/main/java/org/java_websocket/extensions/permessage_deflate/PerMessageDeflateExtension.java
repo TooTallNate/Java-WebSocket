@@ -589,6 +589,21 @@ public class PerMessageDeflateExtension extends CompressionExtension {
     decompressedBytes = 0;
   }
 
+  /**
+   * Instances are only equal if they are identical, as each one holds the compression state of a
+   * single connection. Otherwise {@link org.java_websocket.server.WebSocketServer#broadcast} would
+   * share frames, which are compressed in place, between connections.
+   */
+  @Override
+  public boolean equals(Object o) {
+    return this == o;
+  }
+
+  @Override
+  public int hashCode() {
+    return System.identityHashCode(this);
+  }
+
   @Override
   public String toString() {
     return EXTENSION_COMMON_NAME;
