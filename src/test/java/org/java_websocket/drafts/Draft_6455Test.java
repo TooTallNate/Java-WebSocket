@@ -591,6 +591,39 @@ public class Draft_6455Test {
     }
   }
 
+  @Test
+  public void postProcessHandshakeResponseAsServerRejectsInvalidKey() throws Exception {
+    // RFC 6455 4.2.1: the key must be a base64-encoded value that decodes to 16 bytes
+    String[] invalidKeys = {
+        "c2hvcnQ=", // decodes to 5 bytes
+        "dGhlIHNhbXBsZSBub25jZSE=", // decodes to 17 bytes
+        "dGhlIHNhbXBsZSBub25jZQ", // padding missing
+        "dGhlIHNhbXBsZSBub25j*Q==", // not base64
+        "not-a-key"
+    };
+    for (String key : invalidKeys) {
+      Draft_6455 draft_6455 = new Draft_6455();
+      HandshakeImpl1Client request = new HandshakeImpl1Client();
+      request.put("Sec-WebSocket-Key", key);
+      request.put("Connection", "upgrade");
+      assertThrows(InvalidHandshakeException.class,
+          () -> draft_6455.postProcessHandshakeResponseAsServer(request,
+              new HandshakeImpl1Server()), key);
+    }
+  }
+
+  @Test
+  public void postProcessHandshakeResponseAsServerAcceptsValidKey() throws Exception {
+    Draft_6455 draft_6455 = new Draft_6455();
+    HandshakeImpl1Client request = new HandshakeImpl1Client();
+    // RFC 6455 1.3 example, with surrounding whitespace
+    request.put("Sec-WebSocket-Key", " dGhlIHNhbXBsZSBub25jZQ== ");
+    request.put("Connection", "upgrade");
+    HandshakeImpl1Server response = new HandshakeImpl1Server();
+    draft_6455.postProcessHandshakeResponseAsServer(request, response);
+    assertEquals("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", response.getFieldValue("Sec-WebSocket-Accept"));
+  }
+
 
   private static ByteBuffer textFrame(boolean masked) {
     // FIN + text, payload "Hi"; masking key 01 02 03 04
