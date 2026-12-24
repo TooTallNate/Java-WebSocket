@@ -25,12 +25,20 @@
 
 package org.java_websocket.drafts;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import org.java_websocket.enums.HandshakeState;
 import org.java_websocket.enums.Role;
 import org.java_websocket.exceptions.InvalidHandshakeException;
+import org.java_websocket.extensions.IExtension;
+import org.java_websocket.handshake.ClientHandshake;
+import org.java_websocket.handshake.Handshakedata;
+import org.java_websocket.protocols.IProtocol;
+import org.java_websocket.protocols.Protocol;
 import org.junit.jupiter.api.Test;
 
 public class DraftTest {
@@ -60,5 +68,33 @@ public class DraftTest {
   public void testServerHandshakeWithNulInHeaderValueRejected() {
     assertThrows(InvalidHandshakeException.class,
         () -> Draft.translateHandshakeHttp(request("X-Evil: good\u0000bad"), Role.SERVER));
+  }
+  @Test
+  public void testRepeatedHeaderLinesCombinedAsCommaSeparatedList() throws Exception {
+    // RFC 9110 5.3: repeated field lines combine into one comma-separated list
+    Handshakedata handshake = Draft.translateHandshakeHttp(
+        request("Sec-WebSocket-Protocol: chat\r\nSec-WebSocket-Protocol: ocpp1.6"), Role.SERVER);
+    assertEquals("chat, ocpp1.6", handshake.getFieldValue("Sec-WebSocket-Protocol"));
+  }
+
+  @Test
+  public void testSubprotocolOfferedOnTwoHeaderLinesMatches() throws Exception {
+    // RFC 6455 11.3.4: Sec-WebSocket-Protocol may appear more than once in a request
+    assertEquals(HandshakeState.MATCHED, acceptOcpp16(
+        "Sec-WebSocket-Protocol: chat\r\nSec-WebSocket-Protocol: ocpp1.6"));
+  }
+
+  @Test
+  public void testSubprotocolOfferedOnOneHeaderLineMatches() throws Exception {
+    assertEquals(HandshakeState.MATCHED, acceptOcpp16("Sec-WebSocket-Protocol: chat, ocpp1.6"));
+  }
+
+  private static HandshakeState acceptOcpp16(String protocolLines) throws Exception {
+    Draft_6455 draft = new Draft_6455(Collections.<IExtension>emptyList(),
+        Collections.<IProtocol>singletonList(new Protocol("ocpp1.6")));
+    ClientHandshake handshake = (ClientHandshake) Draft.translateHandshakeHttp(request(
+        "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+            + protocolLines), Role.SERVER);
+    return draft.acceptHandshakeAsServer(handshake);
   }
 }
