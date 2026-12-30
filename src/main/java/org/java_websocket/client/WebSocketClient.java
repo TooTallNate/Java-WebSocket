@@ -33,6 +33,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
@@ -89,6 +90,17 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
   private Socket socket = null;
 
   /**
+   * The socket to close when the current connection attempt is aborted. Guarded by the engine.
+   */
+  private Socket connectingSocket = null;
+
+  /**
+   * Whether the connection was closed before it was established. Exceptions of the client threads
+   * are then a result of closing and not reported to {@link #onError(Exception)}.
+   */
+  private volatile boolean connectAborted = false;
+
+  /**
    * The SocketFactory for this WebSocketClient
    *
    * @since 1.4.0
@@ -108,12 +120,12 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
   /**
    * The thread to write outgoing message
    */
-  private Thread writeThread;
+  private volatile Thread writeThread;
 
   /**
    * The thread to connect and read message
    */
-  private Thread connectReadThread;
+  private volatile Thread connectReadThread;
 
   /**
    * The draft to use
@@ -383,6 +395,7 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
     }
     connectLatch = new CountDownLatch(1);
     closeLatch = new CountDownLatch(1);
+    connectAborted = false;
     this.engine = new WebSocketImpl(this, this.draft);
   }
 
@@ -433,11 +446,12 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
 
   /**
    * Initiates the websocket close handshake. This method does not block<br> In oder to make sure
-   * the connection is closed use <code>closeBlocking</code>
+   * the connection is closed use <code>closeBlocking</code><br> If the websocket is still
+   * connecting, the connection attempt is aborted.
    */
   public void close() {
-    if (writeThread != null) {
-      engine.close(CloseFrame.NORMAL);
+    if (connectReadThread != null || writeThread != null) {
+      closeEngine(CloseFrame.NORMAL, "");
     }
   }
 
@@ -494,6 +508,12 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
     try {
       boolean upgradeSocketToSSLSocket = prepareSocket();
 
+      // Closing the socket does not abort a connect through a HTTP proxy, but leaks its connection
+      boolean abortable = proxy.type() != Proxy.Type.HTTP;
+      if (abortable) {
+        setConnectingSocket();
+      }
+
       socket.setTcpNoDelay(isTcpNoDelay());
       socket.setReuseAddress(isReuseAddr());
       int receiveBufferSize = getReceiveBufferSize();
@@ -504,6 +524,9 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
       if (!socket.isConnected()) {
         InetSocketAddress addr = dnsResolver == null ? InetSocketAddress.createUnresolved(uri.getHost(), getPort()) : new InetSocketAddress(dnsResolver.resolve(uri), this.getPort());
         socket.connect(addr, connectTimeout);
+      }
+      if (!abortable) {
+        setConnectingSocket();
       }
 
       // if the socket is set by others we don't apply any TLS wrapper
@@ -523,16 +546,13 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
 
       sendHandshake();
     } catch (/*IOException | SecurityException | UnresolvedAddressException | InvalidHandshakeException | ClosedByInterruptException | SocketTimeoutException */Exception e) {
-      onWebsocketError(engine, e);
-      engine.closeConnection(CloseFrame.NEVER_CONNECTED, e.getMessage());
+      handleConnectException(e);
       return;
     } catch (InternalError e) {
       // https://bugs.openjdk.java.net/browse/JDK-8173620
       if (e.getCause() instanceof InvocationTargetException && e.getCause()
           .getCause() instanceof IOException) {
-        IOException cause = (IOException) e.getCause().getCause();
-        onWebsocketError(engine, cause);
-        engine.closeConnection(CloseFrame.NEVER_CONNECTED, cause.getMessage());
+        handleConnectException((IOException) e.getCause().getCause());
         return;
       }
       throw e;
@@ -546,9 +566,10 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
         /* ignore */
       }
     }
-    writeThread = new Thread(new WebsocketWriteThread(this));
-    writeThread.setDaemon(isDaemon());
-    writeThread.start();
+    Thread newWriteThread = new Thread(new WebsocketWriteThread(this));
+    writeThread = newWriteThread;
+    newWriteThread.setDaemon(isDaemon());
+    newWriteThread.start();
 
     int receiveBufferSize = getReceiveBufferSize();
     byte[] rawbuffer = new byte[receiveBufferSize > 0 ? receiveBufferSize : DEFAULT_READ_BUFFER_SIZE];
@@ -562,9 +583,14 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
     } catch (IOException e) {
       handleIOException(e);
     } catch (RuntimeException e) {
-      // this catch case covers internal errors only and indicates a bug in this websocket implementation
-      onError(e);
-      engine.closeConnection(CloseFrame.ABNORMAL_CLOSE, e.getMessage());
+      if (connectAborted) {
+        // closing resets the handshake data while this thread may still use it
+        engine.eot();
+      } else {
+        // this catch case covers internal errors only and indicates a bug in this websocket implementation
+        onError(e);
+        engine.closeConnection(CloseFrame.ABNORMAL_CLOSE, e.getMessage());
+      }
     } catch (VirtualMachineError | ThreadDeath | LinkageError e) {
       // Fatal Errors rethrown by WebSocketImpl#decodeFrames must surface via onError and
       // close the connection instead of silently terminating the connect/read thread.
@@ -572,6 +598,78 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
       onError(new Exception(e));
       engine.closeConnection(CloseFrame.UNEXPECTED_CONDITION,
           "Got error " + e.getClass().getName());
+    }
+    if (connectAborted) {
+      // onWebsocketClose may have been called before the write thread was created
+      newWriteThread.interrupt();
+    }
+  }
+
+  /**
+   * Make the socket available to a thread that closes this client
+   *
+   * @throws SocketException the client was already closed
+   */
+  private void setConnectingSocket() throws SocketException {
+    synchronized (engine) {
+      if (engine.isClosing() || engine.isClosed()) {
+        throw new SocketException("Closed before the connection was established");
+      }
+      connectingSocket = socket;
+    }
+  }
+
+  /**
+   * Has to be called with the lock of the engine and before it is closed
+   *
+   * @param current the engine that is about to be closed
+   * @return the socket to close if this aborts a connection attempt, otherwise null
+   */
+  private Socket abortConnecting(WebSocketImpl current) {
+    if (current.getReadyState() != ReadyState.NOT_YET_CONNECTED) {
+      return null;
+    }
+    connectAborted = true;
+    return connectingSocket;
+  }
+
+  private void closeEngine(int code, String message) {
+    // a reconnect can replace the engine while this thread waits for the lock
+    WebSocketImpl current = engine;
+    Socket abortedSocket;
+    synchronized (current) {
+      abortedSocket = abortConnecting(current);
+      current.close(code, message);
+    }
+    closeAbortedSocket(abortedSocket);
+  }
+
+  /**
+   * The connect/read thread can be blocked in an operation of this socket, which only returns once
+   * the socket is closed
+   */
+  private void closeAbortedSocket(Socket abortedSocket) {
+    if (abortedSocket != null) {
+      try {
+        abortedSocket.close();
+      } catch (IOException e) {
+        onWebsocketError(this, e);
+      }
+    }
+  }
+
+  /**
+   * Finish a connection attempt that failed or was aborted
+   *
+   * @param e the exception that ended the attempt
+   */
+  private void handleConnectException(Exception e) {
+    if (engine.isClosing() || engine.isClosed()) {
+      closeAbortedSocket(socket);
+      engine.eot();
+    } else {
+      onWebsocketError(engine, e);
+      engine.closeConnection(CloseFrame.NEVER_CONNECTED, e.getMessage());
     }
   }
 
@@ -956,17 +1054,24 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
 
   @Override
   public void close(int code) {
-    engine.close(code);
+    closeEngine(code, "");
   }
 
   @Override
   public void close(int code, String message) {
-    engine.close(code, message);
+    closeEngine(code, message);
   }
 
   @Override
   public void closeConnection(int code, String message) {
-    engine.closeConnection(code, message);
+    // a reconnect can replace the engine while this thread waits for the lock
+    WebSocketImpl current = engine;
+    Socket abortedSocket;
+    synchronized (current) {
+      abortedSocket = abortConnecting(current);
+      current.closeConnection(code, message);
+    }
+    closeAbortedSocket(abortedSocket);
   }
 
   @Override
@@ -1024,7 +1129,7 @@ public abstract class WebSocketClient extends AbstractWebSocket implements Runna
    * @param e the IOException causing a eot.
    */
   private void handleIOException(IOException e) {
-    if (e instanceof SSLException) {
+    if (e instanceof SSLException && !connectAborted) {
       onError(e);
     }
     engine.eot();
