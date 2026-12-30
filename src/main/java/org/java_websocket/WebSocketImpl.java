@@ -769,7 +769,13 @@ public class WebSocketImpl implements WebSocket {
 
   private void open(Handshakedata d) {
     log.trace("open using draft: {}", draft);
-    readyState = ReadyState.OPEN;
+    synchronized (this) {
+      if (readyState != ReadyState.NOT_YET_CONNECTED) {
+        // closed by another thread or a callback during the handshake
+        return;
+      }
+      readyState = ReadyState.OPEN;
+    }
     updateLastPong();
     try {
       wsl.onWebsocketOpen(this, d);
