@@ -127,7 +127,7 @@ public class WebSocketImpl implements WebSocket {
   /**
    * When true no further frames may be submitted to be sent
    */
-  private boolean flushandclosestate = false;
+  private volatile boolean flushandclosestate = false;
 
   /**
    * The current state of the connection
@@ -161,7 +161,7 @@ public class WebSocketImpl implements WebSocket {
 
   private String closemessage = null;
   private Integer closecode = null;
-  private Boolean closedremotely = null;
+  private volatile Boolean closedremotely = null;
 
   private String resourceDescriptor = null;
 
