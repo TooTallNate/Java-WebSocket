@@ -88,6 +88,28 @@ Examples
 
 You can find a lot of examples [here](https://github.com/TooTallNate/Java-WebSocket/tree/master/src/main/example).
 
+### Run the chat example with Maven
+
+From the repository root, start the chat server in one terminal.
+It listens on port `8887` on all network interfaces.
+
+```sh
+mvn -Pexamples test-compile exec:java -Dexec.mainClass=ChatServer
+```
+
+In a second terminal, start the Swing client from the same directory.
+This requires a graphical desktop.
+
+```sh
+mvn -Pexamples test-compile exec:java -Dexec.mainClass=ChatClient
+```
+
+Click **Connect** to use `ws://localhost:8887`, then type a message and press Enter.
+Type `exit` in the server terminal to stop the server.
+
+The `examples` profile compiles `src/main/example` on the test classpath, which already includes
+SLF4J Simple. The examples stay out of the library JAR.
+
 WSS Support
 ---------------------------------
 This library supports wss.
